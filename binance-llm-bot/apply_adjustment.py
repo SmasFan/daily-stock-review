@@ -8,7 +8,7 @@
 """
 import os, sys, json, re, subprocess, time
 
-BASE = '/path/to/daily-stock-review/binance-llm-bot'
+BASE = os.path.dirname(os.path.abspath(__file__))
 EVO = os.path.join(BASE, 'evolution.json')
 ENV = os.path.join(BASE, '.env')
 

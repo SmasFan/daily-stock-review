@@ -6,7 +6,7 @@
 import csv, os, json, random
 import numpy as np
 from dotenv import load_dotenv
-load_dotenv('/path/to/daily-stock-review/binance-llm-bot/.env')
+load_dotenv(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), '.env'))
 
 rows = []
 with open('btc_1d.csv') as f:
