@@ -45,9 +45,9 @@ S1 是唯一在三把尺子上都赢的（13 标 +26.8% / 胜率 57.1%，23 标 
 
 ## 记录与查看
 
-- 状态：`state_arena.json`（`real_pos` 每笔带 `strategy` / `side` / `sl_pct`；`trades` 每笔带策略标签）
+- 状态：`state_arena_paper.json`（PAPER 模式；`real_pos` 每笔带 `strategy` / `side` / `sl_pct`；`trades` 每笔带策略标签）
 - 页面数据：`data/binance_arena.json`（策略排名 + 持仓 + 权益）
-- 状态页：`data/binance_status.html` 的「策略竞技场」板块
+- 统一页面：`binance.html`「竞技场」标签（不再依赖 `data/binance_status.html` iframe）
 - 日志：`arena.log`
 
 胜率按各策略自己的成交统计，互不污染；收益按分配权重折算成百分比。
@@ -64,3 +64,11 @@ S1 是唯一在三把尺子上都赢的（13 标 +26.8% / 胜率 57.1%，23 标 
 `guard.py` 也改成读 `state_arena.json`，按每笔登记的 `sl_pct` 本地兜底。
 
 trader100.py / trader_short.py 保留在仓库里作为回退，但不再由 watchdog 守护。
+
+## 2026-12-18 更新
+
+- 架构改为「Mac 全栈 + VPS 仅固定出口」：Mac 的 LaunchAgent 直接跑 `arena_engine.py`，经 `127.0.0.1:7899 → VPS:8888` 代理访问币安；VPS 不再运行 bot 服务。
+- 新增 `ARENA_MODE=paper`：主网公开行情 + 本地虚拟账本，不调用任何下单/账户接口。
+- S6 均衡打分参数已优化：开仓阈值 0.85 / 离场阈值 0.45 / 止损 2.5%（无 profit_guard 口径，全期 +23.9% / MDD 12.1% / Sharpe 1.26；近 3 个月 +17.8% / MDD 12.1% / Sharpe 1.40），已写入 `direction_score.py`。
+- 新增 15m 短线独立观察策略 `short15m_paper.py`（MACD+KDJ+可复现 AI 代理评分），不占主账户 100U。
+- 模型决策研究见 [LLM_DECISION.md](LLM_DECISION.md)。

@@ -422,137 +422,15 @@ body {
 .analysis-box li { margin-bottom: 4px; }
 .analysis-box strong { color: var(--text); }
 
-/* Unified nav */
-.unified-menu-btn {
-    position: fixed;
-    top: 16px;
-    left: 16px;
-    z-index: 1001;
-    width: 40px;
-    height: 40px;
-    border-radius: 10px;
-    background: var(--surface);
-    color: var(--text);
-    border: 1px solid var(--border);
-    font-size: 18px;
-    cursor: pointer;
-    box-shadow: var(--shadow);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: all 0.15s;
-}
-.unified-menu-btn:hover { background: var(--surface-2); }
-.unified-slidebar {
-    position: fixed;
-    top: 0;
-    left: 0;
-    bottom: 0;
-    width: 210px;
-    background: var(--surface);
-    color: var(--text);
-    z-index: 1002;
-    transform: translateX(-100%);
-    transition: transform 0.25s ease;
-    display: flex;
-    flex-direction: column;
-    border-right: 1px solid var(--border);
-    box-shadow: var(--shadow-hover);
-}
-.unified-slidebar.open { transform: translateX(0); }
-.unified-slidebar-header {
-    padding: 22px 18px;
-    border-bottom: 1px solid var(--border);
-}
-.unified-slidebar-logo {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    font-size: 17px;
-    font-weight: 800;
-}
-.unified-slidebar-logo .icon {
-    width: 32px;
-    height: 32px;
-    background: var(--accent);
-    color: #fff;
-    border-radius: 10px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 17px;
-}
-.unified-slidebar-subtitle {
-    font-size: 11px;
-    color: var(--text-2);
-    margin-top: 6px;
-    padding-left: 42px;
-}
-.unified-slidebar-nav {
-    flex: 1;
-    padding: 14px 10px;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    overflow-y: auto;
-}
-.unified-slidebar a {
-    display: flex;
-    align-items: center;
-    gap: 11px;
-    padding: 10px 13px;
-    border-radius: 10px;
-    color: var(--text-2);
-    text-decoration: none;
-    font-size: 13px;
-    font-weight: 600;
-    transition: all 0.15s;
-}
-.unified-slidebar a:hover {
-    background: var(--surface-2);
-    color: var(--text);
-}
-.unified-slidebar a.active {
-    background: var(--accent);
-    color: #fff;
-}
-.unified-slidebar a .nav-icon {
-    font-size: 17px;
-    width: 22px;
-    text-align: center;
-}
-.unified-slidebar-sep {
-    height: 1px;
-    background: var(--border);
-    margin: 10px 0;
-}
-.unified-slidebar-footer {
-    padding: 14px 10px;
-    border-top: 1px solid var(--border);
-}
-.unified-overlay {
-    position: fixed;
-    inset: 0;
-    background: rgba(44,36,32,0.25);
-    z-index: 1000;
-    opacity: 0;
-    visibility: hidden;
-    transition: all 0.25s;
-}
-.unified-overlay.open { opacity: 1; visibility: visible; }
-body.in-iframe .unified-menu-btn,
-body.in-iframe .unified-slidebar,
-body.in-iframe .unified-overlay {
-    display: none !important;
-}
+/* Unified nav (removed: 已改用全站统一 .tb 顶栏 + 手机 sfx-tabbar) */
+
+
 @media (max-width: 768px) {
     .container { padding: 18px; }
     .header h1 { font-size: 28px; }
     .header-top { flex-direction: column; align-items: flex-start; }
     .sector-grid { grid-template-columns: 1fr; }
     .summary-grid { grid-template-columns: repeat(2, 1fr); }
-    .unified-menu-btn { top: 12px; left: 12px; width: 36px; height: 36px; font-size: 16px; }
-    .unified-slidebar { width: 100%; }
     .detail-table { font-size: 12px; }
     .detail-table th, .detail-table td { padding: 9px 8px; }
 }
@@ -564,37 +442,10 @@ body.in-iframe .unified-overlay {
     .detail-table td:nth-child(3) { display: none; }
 }
 </style>
-<link rel="stylesheet" href="assets/css/smasfx.css?v=1">
-<script src="assets/js/smasfx-nav.js?v=1"></script>
+<link rel="stylesheet" href="assets/css/smasfx.css?v=2">
+<script src="assets/js/smasfx-nav.js?v=3"></script>
 </head>
-<body>
-
-<button class="unified-menu-btn" id="unifiedMenuBtn" title="菜单">☰</button>
-<nav class="unified-slidebar" id="unifiedSlidebar">
-    <div class="unified-slidebar-header">
-        <div class="unified-slidebar-logo">
-            <span class="icon">📈</span>
-            <span>市场复盘</span>
-        </div>
-        <div class="unified-slidebar-subtitle">Daily Market Review</div>
-    </div>
-    <div class="unified-slidebar-nav">
-        <a href="review.html"><span class="nav-icon">📋</span><span>每日复盘</span></a>
-        <a href="recommend.html"><span class="nav-icon">🎯</span><span>每日推荐</span></a>
-        <a href="holdings.html"><span class="nav-icon">💼</span><span>持仓跟踪</span></a>
-        <a href="backtest.html"><span class="nav-icon">📉</span><span>网格回测</span></a>
-        <a href="tracking.html"><span class="nav-icon">🗺️</span><span>历史跟踪</span></a>
-        <a href="metals.html"><span class="nav-icon">🪙</span><span>有色金属</span></a>
-        <a href="docs.html"><span class="nav-icon">📖</span><span>策略说明</span></a>
-        <div class="unified-slidebar-sep"></div>
-        <a href="watchlist.html" class="active"><span class="nav-icon">⭐</span><span>我的自选股</span></a>
-    </div>
-    <div class="unified-slidebar-footer">
-        <a class="nav-item" href="https://smasfan.github.io/"><span class="nav-icon">🏠</span><span>主页</span></a>
-        <a class="nav-item" href="https://github.com/SmasFan/daily-stock-review" target="_blank" rel="noopener"><span class="nav-icon"><i class="fab fa-github"></i></span><span>查看项目</span></a>
-    </div>
-</nav>
-<div class="unified-overlay" id="unifiedOverlay"></div>
+<body data-dsr-title="自选股" data-dsr-sub="我的自选股板块复盘" data-dsr-active="watchlist">
 
 <div class="container">
     <div class="header">
@@ -606,14 +457,6 @@ body.in-iframe .unified-overlay {
             <div>
                 <span class="tag" id="dataTag">📅 数据加载中...</span>
             </div>
-        </div>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px">
-          <a href="index.html" class="tag" style="text-decoration:none;background:#f1e4d8;color:#8a5a2b">🏠 工作台</a>
-          <a href="review.html" class="tag" style="text-decoration:none">📋 每日复盘</a>
-          <a href="recommend.html" class="tag" style="text-decoration:none">🎯 每日推荐</a>
-          <a href="uptrend.html" class="tag" style="text-decoration:none">📈 上升趋势</a>
-          <a href="sim_live.html" class="tag" style="text-decoration:none">⏱ 实时模拟</a>
-          <a href="sim.html" class="tag" style="text-decoration:none">🎮 模拟回放</a>
         </div>
     </div>
 
@@ -1277,29 +1120,6 @@ loadAllData(function() {
 
 window.addEventListener('resize', () => chartInstance && chartInstance.resize());
 
-// Unified nav logic
-(function(){
-    if (window.self !== window.top) {
-        document.body.classList.add('in-iframe');
-        return;
-    }
-    const btn = document.getElementById('unifiedMenuBtn');
-    const bar = document.getElementById('unifiedSlidebar');
-    const overlay = document.getElementById('unifiedOverlay');
-    function open(){ bar.classList.add('open'); overlay.classList.add('open'); }
-    function close(){ bar.classList.remove('open'); overlay.classList.remove('open'); }
-    btn.addEventListener('click', () => bar.classList.contains('open') ? close() : open());
-    overlay.addEventListener('click', close);
-    const links = bar.querySelectorAll('a');
-    const current = location.pathname.split('/').pop();
-    links.forEach(a => {
-        const href = a.getAttribute('href');
-        if (href && !href.startsWith('http') && !href.startsWith('#')) {
-            const target = href.split('/').pop();
-            if (target === current) a.classList.add('active');
-        }
-    });
-})();
 </script>
 </body>
 </html>

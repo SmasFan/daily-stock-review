@@ -48,3 +48,7 @@ binance-llm-bot/*.out
 
 # 历史分享打包产物（一次性生成，勿入库）
 .trae-html-share-packages/
+
+# 本地回测数据副本 / 本机状态备份（不入库）
+binance-llm-bot/backtest/data_binance/
+binance-llm-bot/backup_state/

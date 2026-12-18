@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""llm_router 决策路由测试：宏观走云端 ds4.1，短决策固定纯本地。
+"""llm_router 决策路由测试：全部决策走 CommandCode 路由组（auto/*），失败才降级本地。
 
 不发起任何真实网络请求（全部 mock），验证 2026-11-08 对比结论的落地接线：
   route_of 分流 / 配置与环境变量覆盖 / 强制纯本地 / 云端失败降级为本地初稿。
@@ -42,16 +42,17 @@ class TestRoutes(unittest.TestCase):
         self.assertTrue(r["web"])
         self.assertIn("deepseek-v4.1-flash", r["model"])
 
-    def test_all_decision_kinds_are_local(self):
+    def test_all_decision_kinds_use_commandcode(self):
         for kind in ("gate", "bn_gate", "candidates", "stock_news", "bn_review"):
             r = llm_router.route_of(kind)
-            self.assertEqual(r["tier"], "local", kind)
+            self.assertEqual(r["tier"], "cloud", kind)
             self.assertFalse(r["web"], kind)
-            self.assertTrue(r["model"].startswith("group/") or "/" not in r["model"], kind)
+            self.assertTrue(r["model"].startswith("auto/"), kind)
 
-    def test_unknown_kind_defaults_local(self):
+    def test_unknown_kind_defaults_to_gate_config(self):
         r = llm_router.route_of("some_future_task")
-        self.assertEqual(r["tier"], "local")
+        self.assertEqual(r["tier"], "cloud")
+        self.assertTrue(r["model"].startswith("auto/"))
         self.assertFalse(r["web"])
 
     def test_env_override(self):
@@ -107,23 +108,23 @@ class TestChat(unittest.TestCase):
                 os.environ[k] = v
         llm_router.LOCAL_ONLY = self._local_only
 
-    def test_macro_uses_cloud(self):
+    def test_macro_uses_commandcode(self):
         with patch.object(llm_router, "_chat_magpie",
                           return_value=('{"score":42}', "workbuddy/deepseek-v4.1-flash")) as m, \
              patch.object(llm_router, "_log"):
             c, backend = llm_router.chat("macro", "s", "u")
         self.assertTrue(m.called)
-        self.assertEqual(m.call_args[0][0], "workbuddy/deepseek-v4.1-flash")
+        self.assertEqual(m.call_args[0][0], "auto/deepseek-v4.1-flash")
         self.assertIn("deepseek-v4.1-flash", backend)
         self.assertEqual(c, '{"score":42}')
 
-    def test_gate_uses_local_group(self):
+    def test_gate_uses_commandcode(self):
         with patch.object(llm_router, "_chat_magpie",
-                          return_value=('{"decisions":[]}', "ollama/qwen3-coder:30b")) as m, \
+                          return_value=('{"decisions":[]}', "workbuddy/glm-5.3-flash")) as m, \
              patch.object(llm_router, "_log"):
             _, backend = llm_router.chat("bn_gate", "s", "u")
-        self.assertEqual(m.call_args[0][0], "group/local-code")
-        self.assertIn("qwen3-coder", backend)
+        self.assertEqual(m.call_args[0][0], "auto/glm-5.3-flash")
+        self.assertIn("glm-5.3-flash", backend)
 
     def test_cloud_failure_becomes_local_draft(self):
         with patch.object(llm_router, "_chat_magpie", side_effect=OSError("magpie down")), \
@@ -140,7 +141,7 @@ class TestChat(unittest.TestCase):
                           return_value=('{"decisions":[]}', "ollama/qwen3-coder:30b")), \
              patch.object(llm_router, "_log"):
             _, backend = llm_router.chat("gate", "s", "u")
-        self.assertIn("(fallback)", backend)
+        self.assertTrue(backend.startswith("local-draft: "))
 
     def test_all_channels_fail_raises(self):
         with patch.object(llm_router, "_chat_magpie", side_effect=OSError("down")), \
