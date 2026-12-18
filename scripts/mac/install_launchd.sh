@@ -232,7 +232,6 @@ case "${1:-install}" in
     plist_calendar review 15 40
     plist_interval intraday 300
     plist_interval simscan 120
-    plist_interval ussim 300
     plist_interval external 10800
     plist_usclose
     plist_monitor monitor daily 20 "30" "
@@ -250,7 +249,10 @@ case "${1:-install}" in
     plist_bnproxywatch
     # 原来的裸 http.server 交给 launchd 托管
     pkill -f "http.server 8000" 2>/dev/null
-    for n in awake recommend review intraday simscan ussim external usclose monitor monweekly serve; do load_one "$n"; done
+    for n in awake recommend review intraday simscan external usclose monitor monweekly serve; do load_one "$n"; done
+    # 美股模拟盘已合并至币安统一页，清理旧任务（如曾安装）
+    launchctl bootout "gui/$UID/$PREFIX.ussim" 2>/dev/null || true
+    rm -f "$AGENT/$PREFIX.ussim.plist"
     launchctl bootout "gui/$UID/com.smas.bn-proxy-watch" 2>/dev/null
     launchctl bootstrap "gui/$UID" "$HOME/Library/LaunchAgents/com.smas.bn-proxy-watch.plist" 2>/dev/null && echo "  ✓ 已加载 bn-proxy-watch"
     echo
@@ -259,7 +261,7 @@ case "${1:-install}" in
     ;;
   uninstall)
     launchctl bootout "gui/$UID/com.smas.bn-proxy-watch" 2>/dev/null; rm -f "$HOME/Library/LaunchAgents/com.smas.bn-proxy-watch.plist"
-    for n in awake recommend review intraday simscan ussim external usclose monitor monweekly serve; do
+    for n in awake recommend review intraday simscan external usclose monitor monweekly serve; do
       launchctl bootout "gui/$UID/$PREFIX.$n" 2>/dev/null || launchctl unload -w "$AGENT/$PREFIX.$n.plist" 2>/dev/null
       rm -f "$AGENT/$PREFIX.$n.plist"
       echo "  ✓ 已卸载 $PREFIX.$n"

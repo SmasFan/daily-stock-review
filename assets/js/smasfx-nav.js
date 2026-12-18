@@ -1,10 +1,45 @@
-/* ===== smas·fx 适配层：手机底部视图条 + 更多面板 + 顶栏品牌标 =====
-   独立脚本，不依赖 RV / common.js，可挂到任何页面（含自包含页面）。
-   只注入 DOM，不改任何页面数据逻辑；菜单栏 popover (dsrbar_card.html) 明确排除。 */
+/* ===== 全站统一导航层（唯一菜单配置来源） =====
+   - 桌面顶栏 `.tb`（共享页由 RV.ui.header 生成壳，自包含页由本脚本按 body[data-dsr-title] 生成）
+   - 手机底部 5 视图条 + 「更多」面板 + 顶栏品牌标
+   - 独立脚本，不依赖 RV / common.js，也不改页面数据逻辑
+   - 菜单栏 popover (dsrbar_card.html) 明确排除 */
 (function () {
   'use strict';
   const page = (location.pathname.split('/').pop() || 'index.html').toLowerCase();
-  if (page === 'dsrbar_card.html') return;
+  if (page === 'dsrbar_card.html' || window.self !== window.top) return;
+
+  // ---- 唯一的导航配置（id / 标签 / 链接 / 手机图标） ----
+  const NAV = [
+    ['index', '工作台', 'index.html', 'chart-line'],
+    ['review', '复盘', 'review.html', 'clipboard-list'],
+    ['uptrend', '趋势', 'uptrend.html', 'chart-line'],
+    ['mainline', '主线', 'mainline.html', 'bars'],
+    ['recommend', '推荐', 'recommend.html', 'bullseye'],
+    ['lowval', '低估值', 'lowval.html', 'chart-line'],
+    ['institution', '资金', 'institution.html', 'bars'],
+    ['macro', '宏观', 'macro.html', 'bars'],
+    ['holdings', '持仓', 'holdings.html', 'clipboard-list'],
+    ['backtest', '回测', 'backtest.html', 'chart-line'],
+    ['tracking', '跟踪', 'tracking.html', 'clipboard-list'],
+    ['metals', '期货', 'metals.html', 'bars'],
+    ['industry', '产业', 'industry.html', 'bars'],
+    ['sim', '模拟盘', 'sim.html', 'gamepad'],
+    ['simlive', '实时模拟', 'sim_live.html', 'chart-line'],
+    ['divsim', '红利池', 'sim_dividend.html', 'chart-line'],
+    ['binance', '币安 Bot', 'binance.html', 'chart-line'],
+    ['watchlist', '自选股', 'watchlist.html', 'bars'],
+    ['docs', '说明', 'docs.html', 'clipboard-list'],
+  ];
+  const QUICK = ['review', 'recommend', 'macro', 'holdings', 'simlive', 'divsim', 'binance'];
+  const MAIN = [
+    ['index.html', '总览', 'chart-line'],
+    ['review.html', '复盘', 'clipboard-list'],
+    ['recommend.html', '推荐', 'bullseye'],
+    ['sim_live.html', '模拟', 'gamepad'],
+    ['#more', '更多', 'bars'],
+  ];
+  const STANDALONE = ['binance.html', 'perp.html', 'watchlist.html'];
+  window.DSR_NAV = { items: NAV, quick: QUICK, main: MAIN };
 
   // 没引 common.js 的页面用内联 SVG，避免依赖 FontAwesome
   const PATH = {
@@ -20,38 +55,114 @@
       + 'stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
       + '<path d="' + (PATH[n] || PATH['chart-line']) + '"/></svg>';
 
-  const ALL = [
-    ['index.html', '工作台', 'chart-line'], ['review.html', '复盘', 'clipboard-list'],
-    ['uptrend.html', '趋势', 'chart-line'], ['mainline.html', '主线', 'bars'],
-    ['recommend.html', '推荐', 'bullseye'], ['lowval.html', '低估值', 'chart-line'],
-    ['institution.html', '资金', 'bars'], ['macro.html', '宏观', 'bars'],
-    ['holdings.html', '持仓', 'clipboard-list'], ['backtest.html', '回测', 'chart-line'],
-    ['tracking.html', '跟踪', 'clipboard-list'], ['metals.html', '期货', 'bars'],
-    ['industry.html', '产业', 'bars'], ['sim.html', '模拟盘', 'gamepad'],
-    ['sim_live.html', '实时模拟', 'chart-line'], ['sim_dividend.html', '红利池', 'chart-line'],
-    ['us-sim.html', '美股模拟', 'chart-line'], ['binance.html', '币安 Bot', 'chart-line'],
-    ['perp.html', '全天候盘', 'chart-line'], ['watchlist.html', '自选股', 'bars'],
-    ['docs.html', '说明', 'clipboard-list'],
-  ];
-  const MAIN = [
-    ['index.html', '总览', 'chart-line'],
-    ['review.html', '复盘', 'clipboard-list'],
-    ['recommend.html', '推荐', 'bullseye'],
-    ['sim_live.html', '模拟', 'gamepad'],
-    ['#more', '更多', 'bars'],
-  ];
   const isOn = href => href === page;
+  const REPO = '<a class="src" href="https://github.com/SmasFan/daily-stock-review" target="_blank" rel="noopener">项目源码 ↗</a>';
+
+  // 顶栏链接（共享页 .tb 与自包含页生成 .tb 共用同一份渲染）
+  function tbQuickHtml(activeId) {
+    return QUICK.map(id => {
+      const n = NAV.find(x => x[0] === id);
+      if (!n) return '';
+      return '<a href="' + n[2] + '"' + (id === activeId ? ' class="cur"' : '') + '>' + n[1] + '</a>';
+    }).join('');
+  }
+  function tbPopHtml(activeId) {
+    return '<div class="tb-head">页面导航 · 每日复盘工作台</div>'
+      + NAV.map(([id, label, href]) =>
+        '<a href="' + href + '"' + (id === activeId ? ' class="cur"' : '') + '>' + label + '</a>').join('')
+      + REPO;
+  }
+
+  function createTb() {
+    const body = document.body;
+    if (!body || !body.hasAttribute('data-dsr-title')) return null;
+    if (document.querySelector('.tb')) return null;
+    const title = body.getAttribute('data-dsr-title') || '';
+    const sub = body.getAttribute('data-dsr-sub') || '';
+    const active = body.getAttribute('data-dsr-active') || '';
+    const div = document.createElement('div');
+    div.innerHTML = '<div class="tb" data-active="' + active + '">'
+      + '<button class="tb-btn" id="tb-nav-btn" aria-expanded="false">导航</button>'
+      + '<span class="tb-title">' + title + '</span>'
+      + '<div class="tb-quick" data-tb-quick></div>'
+      + '<span class="tb-sp"></span>'
+      + '<span class="tb-meta">' + (sub ? '<span class="sub">' + sub + '</span>' : '') + '</span>'
+      + '<div class="tb-pop" id="tb-nav-pop"></div>'
+      + '</div>';
+    const tb = div.firstChild;
+    body.insertBefore(tb, body.firstChild);
+    return tb;
+  }
+
+  // 填充顶栏导航 + 绑定交互（幂等）
+  function syncTopbar() {
+    const tb = document.querySelector('.tb');
+    if (!tb) return;
+    if (tb.parentElement !== document.body) document.body.insertBefore(tb, document.body.firstChild);
+    const active = tb.getAttribute('data-active') || '';
+    const quick = tb.querySelector('[data-tb-quick]');
+    if (quick && !quick.dataset.filled) {
+      quick.innerHTML = tbQuickHtml(active);
+      quick.dataset.filled = '1';
+    }
+    const pop = tb.querySelector('.tb-pop');
+    if (pop && !pop.dataset.filled) {
+      pop.id = 'tb-nav-pop';
+      pop.innerHTML = tbPopHtml(active);
+      pop.dataset.filled = '1';
+    }
+    const btn = tb.querySelector('.tb-btn');
+    if (!btn) return;
+    if (!btn.__bound) {
+      btn.__bound = true;
+      const toggle = on => {
+        if (!pop) return;
+        pop.classList.toggle('show', on);
+        btn.setAttribute('aria-expanded', String(on));
+      };
+      btn.addEventListener('click', e => {
+        e.stopPropagation();
+        toggle(!(pop && pop.classList.contains('show')));
+      });
+      if (!window.__dsrNavDocBound) {
+        window.__dsrNavDocBound = true;
+        const closeAll = () => {
+          const b = document.getElementById('tb-nav-btn');
+          const p = document.getElementById('tb-nav-pop');
+          if (p) p.classList.remove('show');
+          if (b) b.setAttribute('aria-expanded', 'false');
+        };
+        document.addEventListener('click', e => {
+          const p = document.getElementById('tb-nav-pop');
+          const b = document.getElementById('tb-nav-btn');
+          if (!p || !b) return;
+          if (!p.contains(e.target) && !b.contains(e.target)) closeAll();
+        });
+        document.addEventListener('keydown', e => { if (e.key === 'Escape') closeAll(); });
+        document.addEventListener('click', e => {
+          // 自包含页导航用原生事件冒泡关闭，无需重复绑定
+          if (e.target.closest && e.target.closest('.tb-pop')) {
+            const p = document.getElementById('tb-nav-pop');
+            if (p && p.classList.contains('show') && e.target.closest('.tb-pop a')) {
+              p.classList.remove('show');
+            }
+          }
+        });
+      }
+    }
+  }
+
   const barHtml = MAIN.map(([href, label, icon]) => href === '#more'
     ? '<button class="sfx-tab" id="sfx-more-btn" type="button">' + I(icon) + '<span>' + label + '</span></button>'
     : '<a class="sfx-tab' + (isOn(href) ? ' on' : '') + '" href="' + href + '">'
       + I(icon) + '<span>' + label + '</span></a>').join('');
-  const sheetHtml = ALL.map(([href, label, icon]) =>
+  const sheetHtml = NAV.map(([, label, href, icon]) =>
     '<a class="' + (isOn(href) ? 'on' : '') + '" href="' + href + '">'
     + I(icon) + '<span>' + label + '</span></a>').join('')
     + '<a class="repo" href="https://github.com/SmasFan/daily-stock-review" target="_blank" rel="noopener">项目源码 ↗</a>';
 
   function brand() {
-    const tb = document.querySelector('body > .tb');
+    const tb = document.querySelector('.tb');
     if (!tb || tb.querySelector('.sfx-brand')) return;
     const b = document.createElement('div');
     b.className = 'sfx-brand';
@@ -67,12 +178,19 @@
     tb.appendChild(clk);
   }
 
-  const STANDALONE = ['binance.html', 'perp.html', 'watchlist.html'];
   function mount() {
-    if (!document.body || document.querySelector('.sfx-tabbar')) return;
+    if (!document.body || document.querySelector('.sfx-tabbar')) {
+      // 顶栏可能晚于页面数据渲染（RV.ui.header 异步调用），仍需同步
+      syncTopbar(); brand();
+      return;
+    }
+    // 自包含页先补统一顶栏（桌面与共享页同一套 .tb）
+    if (STANDALONE.indexOf(page) >= 0) {
+      document.body.classList.add('sfx-has-nav');
+      createTb();
+    }
+    syncTopbar();
     brand();
-    // 自包含页面（不引 common.js、无统一 .container 留白）单独补偿
-    if (STANDALONE.indexOf(page) >= 0) document.body.classList.add('sfx-has-nav');
     const bar = document.createElement('nav');
     bar.className = 'sfx-tabbar';
     bar.setAttribute('aria-label', '视图切换');
@@ -97,10 +215,28 @@
     sheet.querySelector('#sfx-sheet-close').addEventListener('click', close);
     document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
   }
+
   if (document.body) mount(); else document.addEventListener('DOMContentLoaded', mount);
-  // RV.ui.header() 在 setTimeout(0) 里才把 .tb 提到 body，补一次品牌注入
-  setTimeout(mount, 0);
-  setTimeout(brand, 250);
-  // common.js 放在 <head> 的页面（body 还不存在），load 事件再兜一次
-  window.addEventListener('load', mount);
+  // RV.ui.header() 在 setTimeout(0) 里才把 .tb 提到 body，补同步
+  setTimeout(syncTopbar, 0);
+  setTimeout(syncTopbar, 50);
+  setTimeout(() => { syncTopbar(); brand(); }, 250);
+  setTimeout(syncTopbar, 600);
+  // 异步渲染出来的 .tb 也能自动补齐导航
+  if (window.MutationObserver) {
+    const mo = new MutationObserver(() => {
+      if (document.querySelector('.tb:not([data-filled])')) {
+        syncTopbar(); brand();
+      }
+      // 用标记避免每次观察器自身又触发循环
+      const tb = document.querySelector('.tb');
+      if (tb && !tb.dataset.filled) {
+        tb.dataset.filled = '1';
+        syncTopbar(); brand();
+      }
+    });
+    if (document.body) mo.observe(document.body, { childList: true, subtree: true });
+    else document.addEventListener('DOMContentLoaded', () => mo.observe(document.body, { childList: true, subtree: true }));
+  }
+  window.addEventListener('load', () => { syncTopbar(); brand(); });
 })();

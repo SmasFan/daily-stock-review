@@ -18,9 +18,8 @@ python run_review.py --no-backtest     # 跳过回测（更快）
 python run_review.py --offline         # 仅用缓存数据
   python run_review.py --mode metals     # 仅生成有色金属期货页面
 
-# 本地查看
-python -m http.server 8000
-# 打开 http://localhost:8000/
+# 本地查看（LaunchAgent 常驻，端口 7584）
+# 打开 http://localhost:7584/
 ```
 
 ## 自动化（GitHub Actions）
@@ -42,7 +41,17 @@ python -m http.server 8000
 - [网格回测](backtest.html) —— 均衡偏低均值线 + 不对称网格回测
 - [有色金属期货](metals.html) —— SHFE 主力连续合约（铜/铝/锌/铅/镍/锡）行情、走势与技术因子，点击展开各品种
 - [产业跟踪](industry.html) —— 染料·中间体涨价周期 与 钻石·超硬材料（AI 芯片金刚石散热）：产业逻辑、价格/催化跟踪表、证伪信号、成分股全览与个股弹卡
-- [美股模拟盘](us-sim.html) —— 100美元碎股模拟、趋势突破、ATR止损、实时持仓盈亏与交易记录；每5分钟更新，详见 [US_SIM.md](US_SIM.md)
+- [币安 · 竞技场 & 全天候盘](binance.html) —— 币安统一入口：竞技场 / 全天候双向盘 / 15m 短线观察 / 策略说明四个标签（原美股模拟盘已下线合并至此）
+
+## 币安统一页与本机方案 2（2026-12-18）
+
+- **页面**：`binance.html` 统一展示竞技场、全天候双向盘、15m 短线观察、三个策略的完整说明；`us-sim.html` 仅保留跳转，不再作为独立账户运行。
+- **架构**：所有策略、账本、页面和模型决策都在 Mac 上运行；VPS 只做固定 IP 出口（sshd + tinyproxy，仅监听 `127.0.0.1:8888`），不跑策略、不存密钥。
+- **代理隧道**：LaunchAgent `com.smas.dsr.vpstunnel` 建立 `127.0.0.1:7899 → VPS:8888`，经隧道出口 IP 固定为 `209.97.163.182`；`binance-llm-bot/.env` 设置 `PROXY=http://127.0.0.1:7899`。
+- **开机自启**：`com.smas.dsr.vpstunnel` / `bn-arena` / `bn-perp` / `bn-short15m` / `serve7584` / `awake` 均为 `RunAtLoad + KeepAlive`；bot 服务启动前用 `scripts/mac/wait_proxy_run.sh` 等待代理就绪。旧的 `com.smas.dsr.bnvps` 拉状态任务已移除。可用 `bash scripts/mac/install_binance_local.sh` 一键重建这些 LaunchAgent。
+- **模型路由**：所有决策模型已切换至 CommandCode 路由组（经本机 Magpie）：宏观 `auto/deepseek-v4.1-flash`、闸门/消息 `auto/glm-5.3-flash`、选股/复盘 `auto/deepseek-v4-pro`。直连 `commandcode/*` 会被 Cloudflare 403，`auto/*` 可用。
+- **LLM 驱动回测**：`binance-llm-bot/backtest/llm_decision_backtest.py` 用模型直接输出目标组合；最近 3 个月 deepseek-v4-pro +24.5% / MDD 24.2% / Sharpe 1.22，详见 [LLM_DECISION.md](binance-llm-bot/backtest/LLM_DECISION.md)。
+- **数据合规**：`data/`、`.env`、`state*.json`、`backtest/data_binance/` 等运行数据均不入库；仓库只放代码与业务逻辑。
 
 ## 持仓配置（holdings.json）
 
@@ -86,8 +95,8 @@ src/
 └── report.py            # 汇总生成前端 JSON
 scripts/
 └── walk_forward.py      # walk-forward 参数敏感性（31只×3折×10组合 → data/walk_forward_data.json）
-usim/                    # 美股模拟盘：行情、策略、碎股账本、交易引擎、网页快照
-scripts/us_sim.py        # 美股模拟盘手动/定时更新入口
+usim/                    # 已下线归档：原美股模拟盘代码（入口与策略说明已合并至币安统一页）
+scripts/us_sim.py        # 已下线归档：原美股模拟盘更新入口（不再调度）
 tests/                   # 单元测试：python -m unittest discover -s tests
 assets/
 ├── css/common.css       # 统一设计语言（含板块分组/展开样式）
@@ -100,8 +109,11 @@ data/
 ├── metals_data.json     # 有色金属期货行情/技术因子数据
 ├── industry_track.json  # 产业跟踪（染料化工 / 钻石超硬：逻辑+催化+成分股）
 ├── walk_forward_data.json # walk-forward 参数敏感性结果
-├── us-sim.json          # 美股模拟盘网页快照
-├── us-sim/              # 美股独立账本、回测与行情缓存
+├── us-sim.json          # 已下线归档：原美股模拟盘网页快照
+├── us-sim/              # 已下线归档：原美股独立账本、回测与行情缓存
+├── binance_arena.json   # 币安竞技场状态（PAPER 模拟，Mac 本机生成）
+├── binance_perp.json    # 币安全天候双向盘影子模拟
+├── binance_short15m.json # 15m 短线独立观察（不占主账户）
 └── cache/               # K线/估值/分红/涨跌家数缓存（不入库）
 index.html / review.html / recommend.html / holdings.html / backtest.html / metals.html / industry.html   # 数据驱动页面
 ```

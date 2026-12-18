@@ -7,30 +7,6 @@
 <style>
   html, body { margin:0; padding:0; }
   body { background:#f2f3f5; color:#16181d; font:12px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif; }
-  .bn-bar { height:34px; display:flex; align-items:center; gap:12px; padding:0 14px;
-    background:#fff; border-bottom:1px solid #e3e5e8; position:relative; z-index:20; }
-  .bn-bar a { color:#6b7280; text-decoration:none; white-space:nowrap; }
-  .bn-bar a:hover { color:#16181d; text-decoration:underline; }
-  .bn-bar .sp { flex:1; }
-  .bn-bar .meta { color:#9aa1ab; white-space:nowrap; }
-  .quick { display:flex; align-items:center; gap:12px; overflow:hidden; }
-  .quick a { font-size:11.5px; }
-  .quick a.cur { color:#16181d; font-weight:600; text-decoration:none; }
-  .nav-btn { font:inherit; font-size:11.5px; color:#374151; background:#fff;
-    border:1px solid #d9dde3; border-radius:2px; padding:3px 8px; cursor:pointer; white-space:nowrap; }
-  .nav-btn:hover { border-color:#9aa1ab; }
-  .nav-pop { display:none; position:absolute; top:33px; left:12px; width:max-content; max-width:92vw;
-    padding:8px; background:#fff; border:1px solid #d9dde3;
-    grid-template-columns:repeat(4,minmax(76px,auto)); gap:2px 6px; }
-  .nav-pop.show { display:grid; }
-  .nav-pop a { font-size:11.5px; padding:4px 8px; border-radius:2px; }
-  .nav-pop a:hover { background:#f2f3f5; text-decoration:none; }
-  .nav-pop a.cur { color:#16181d; font-weight:600; background:#f2f3f5; }
-  .nav-pop .nav-head { grid-column:1/-1; font-size:10.5px; color:#9aa1ab; padding:2px 8px 5px;
-    border-bottom:1px solid #eef0f2; margin-bottom:3px; }
-  .nav-pop a.src { grid-column:1/-1; margin-top:3px; padding-top:6px; border-top:1px solid #eef0f2; color:#9aa1ab; }
-  @media(max-width:900px){ .quick{display:none;} }
-  body.embed .bn-bar { display:none; }
   .wrap { max-width:1360px; margin:0 auto; padding:12px 16px 28px; }
   .top { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; margin-bottom:9px; }
   .top h1 { font-size:15px; font-weight:700; margin:0; }
@@ -76,45 +52,13 @@
   details > summary { cursor:pointer; font-size:11.5px; font-weight:600; padding:4px 0; }
   @media(max-width:1000px){ .cols{grid-template-columns:1fr;} .kpis{grid-template-columns:repeat(2,1fr);} }
 </style>
-<link rel="stylesheet" href="assets/css/smasfx.css?v=1">
-<script src="assets/js/smasfx-nav.js?v=1"></script>
+<link rel="stylesheet" href="assets/css/smasfx.css?v=2">
+<script src="assets/js/smasfx-nav.js?v=3"></script>
 </head>
-<body>
-<div class="bn-bar">
-  <button class="nav-btn" id="nav-btn" aria-expanded="false">导航</button>
-  <div class="quick">
-    <a href="review.html">复盘</a><a href="recommend.html">推荐</a>
-    <a href="macro.html">宏观</a><a href="holdings.html">持仓</a>
-    <a href="sim_live.html">实时模拟</a><a href="sim_dividend.html">红利池</a><a href="us-sim.html">美股模拟</a>
-    <a href="binance.html">账户状态</a><a class="cur" href="perp.html">全天候双向盘</a>
-  </div>
-  <span class="sp"></span>
-  <span class="meta">主网公开行情 · 影子模拟 · 60s 刷新</span>
-  <div class="nav-pop" id="nav-pop">
-    <div class="nav-head">页面导航 · 每日复盘工作台</div>
-    <a href="index.html">工作台</a><a href="review.html">复盘</a>
-    <a href="uptrend.html">趋势</a><a href="mainline.html">主线</a>
-    <a href="recommend.html">推荐</a><a href="lowval.html">低估值</a>
-    <a href="institution.html">资金</a><a href="macro.html">宏观</a>
-    <a href="holdings.html">持仓</a><a href="backtest.html">回测</a>
-    <a href="tracking.html">跟踪</a><a href="metals.html">期货</a>
-    <a href="industry.html">产业</a><a href="sim.html">模拟盘</a>
-    <a href="sim_live.html">实时模拟</a><a href="sim_dividend.html">红利池</a><a href="us-sim.html">美股模拟</a>
-    <a href="binance.html">币安 Bot</a><a class="cur" href="perp.html">全天候双向盘</a>
-    <a href="docs.html">说明</a>
-    <a class="src" href="https://github.com/SmasFan/daily-stock-review" target="_blank" rel="noopener">项目源码 ↗</a>
-  </div>
-</div>
+<body data-dsr-title="币安 · 全天候盘" data-dsr-sub="主网公开行情 · 影子模拟 · 60s 刷新" data-dsr-active="binance">
 <div class="wrap" id="wrap"><div class="notice">数据加载中…</div></div>
 <script>
 if (window.self !== window.top) document.body.classList.add('embed');
-(function(){
-  const btn=document.getElementById('nav-btn'), pop=document.getElementById('nav-pop');
-  const toggle=on=>{pop.classList.toggle('show',on);btn.setAttribute('aria-expanded',String(on));};
-  btn.addEventListener('click',e=>{e.stopPropagation();toggle(!pop.classList.contains('show'));});
-  document.addEventListener('click',e=>{if(!pop.contains(e.target))toggle(false);});
-  document.addEventListener('keydown',e=>{if(e.key==='Escape')toggle(false);});
-})();
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const f=(v,d)=>v==null?'--':Number(v).toFixed(d==null?2:d);
 const pc=v=>v>0?'up':(v<0?'down':'dim');

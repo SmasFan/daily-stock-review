@@ -47,7 +47,12 @@ for _n in ('httpx', 'httpx2', 'httpcore', 'openai', 'urllib3'):
     logging.getLogger(_n).setLevel(logging.WARNING)
 log = logging.getLogger('arena')
 
-STATE_FILE = os.path.join(BASE, 'state_arena.json')
+# ARENA_MODE=paper：主网公开行情 + 本地虚拟账本（不调任何下单/账户接口，用于正式行情下的模拟交易）
+# 默认 live：沿用原行为（BN_DEMO=1 走 Demo，BN_DEMO=0 走主网真实下单）
+MODE = os.environ.get('ARENA_MODE', 'live').lower()
+PAPER = MODE == 'paper'
+BN_DEMO = os.environ.get('BN_DEMO', '1').lower() not in ('0', 'false', 'off', 'no')
+STATE_FILE = os.path.join(BASE, 'state_arena_paper.json' if PAPER else 'state_arena.json')
 STATUS_JSON = os.path.join(BASE, '..', 'data', 'binance_arena.json')
 START_EQUITY = float(os.environ.get('ARENA_START', '100'))
 LEV = float(os.environ.get('LEV', '5'))
@@ -211,18 +216,24 @@ def strat_notional(st, strat):
 
 # ------------------------------------------------------------------ 交易所
 def make_fex():
+    # PAPER 模式：只用主网公开行情，不传 API Key、不启用 demo，也不调用任何私有接口
+    api_key = '' if PAPER else os.environ.get('BN_API_KEY', '')
+    secret = '' if PAPER else os.environ.get('BN_SECRET', '')
     ex = ccxt.binance({
-        'apiKey': os.environ.get('BN_API_KEY', ''),
-        'secret': os.environ.get('BN_SECRET', ''),
+        'apiKey': api_key,
+        'secret': secret,
         'enableRateLimit': True,
         'timeout': 60000,   # demo-api 的 exchangeInfo 实测 14.5s，默认超时会抛 NetworkError
         'proxies': {'http': PROXY, 'https': PROXY},
         'options': {'defaultType': 'future', 'adjustForTimeDifference': True,
-                # 只拉 linear（demo-fapi）；demo-api / demo-dapi 常超时，会让 load_markets 整体失败
+                # 只拉 linear；demo-api / demo-dapi 常超时，会让 load_markets 整体失败
                 'fetchMarkets': ['linear']},
     })
     ex.session.headers['Connection'] = 'close'
-    ex.enable_demo_trading(True)
+    if PAPER:
+        return ex
+    if BN_DEMO:
+        ex.enable_demo_trading(True)
     return ex
 
 
@@ -619,16 +630,168 @@ def decide(ex, st, dry=DRY, echo_progress=True):
     return opened
 
 
+def paper_open(st, name, side, strat, px):
+    """PAPER 虚拟开仓：按当前价成交，记本地仓位；不触碰交易所。"""
+    sym = sym_of(name)
+    notional = strat_notional(st, strat)
+    if notional < MIN_NOTIONAL:
+        note(st, '%s 名义 %.1fU 低于门槛 %.0fU，跳过' % (name, notional, MIN_NOTIONAL))
+        return 0.0
+    qty = round(notional / px, 8)
+    st['real_pos'][sym] = {'strategy': strat['id'], 'side': side, 'amt': qty,
+                           'entry': round(px, 6), 'ts': time.time(), 'notional': round(notional, 2),
+                           'margin': round(notional / LEV, 2), 'name': name,
+                           'sl_pct': strat['sl'], 'paper': True}
+    note(st, '模拟开%s %s %s @%.2f 名义~%.0fU 策略=%s 止损%.1f%%'
+         % ('多' if side == 'long' else '空', strat['id'], name, px, notional,
+            strat['id'], strat['sl'] * 100))
+    return qty
+
+
+def paper_close(st, name, px, why='信号离场'):
+    """PAPER 虚拟平仓：按当前价结算，扣双边 FEE，记一笔 trade。"""
+    sym = sym_of(name)
+    pos = st['real_pos'].get(sym)
+    if not pos:
+        return 0.0
+    side = pos.get('side') or 'long'
+    entry = float(pos.get('entry') or px)
+    qty = float(pos.get('amt') or 0)
+    sid = pos.get('strategy') or 'S1'
+    sign = 1 if side == 'long' else -1
+    gross = (px - entry) * qty * sign
+    fee = (entry + px) * qty * FEE
+    pnl = gross - fee
+    ret_pct = (px / entry - 1) * 100 * sign if entry else 0.0
+    st['trades'].append({'strategy': sid, 'name': name, 'side': side,
+                         'entry': round(entry, 6), 'exit': round(px, 6),
+                         'amt': round(qty, 8), 'pnl_usd': round(pnl, 4),
+                         'pnl_pct': round(ret_pct, 2),
+                         'ts_in': int(pos.get('ts') or 0), 'ts_out': int(time.time()),
+                         'why': why})
+    st.setdefault('last_exit', {})[sym] = time.time()
+    st['real_pos'].pop(sym, None)
+    note(st, '模拟平%s %s %s @%.2f 盈亏 %+.2fU (%+.2f%%) ｜%s'
+         % (side, sid, name, px, pnl, ret_pct, why))
+    return qty
+
+
+def paper_decide(ex, st, echo_progress=True):
+    """PAPER 模式一轮决策：主网公开 K 线 → 6 策略 → 虚拟开平仓，流程与 decide 一致但绝不下单。"""
+    ctxs = {}
+    fails = 0
+    for i, name in enumerate(SYMBOLS, 1):
+        ok = False
+        for attempt in (1, 2):
+            try:
+                ctxs[name] = fetch_ctx(ex, name)
+                ok = True
+                break
+            except Exception as e:
+                if attempt == 2:
+                    log.warning('取 %s 行情失败(已重试): %s', name, str(e)[:120])
+                else:
+                    time.sleep(1.2)
+        fails = 0 if ok else fails + 1
+        if fails >= 5:
+            log.warning('行情接口连续失败 %d 个标的，熔断本轮', fails)
+            break
+        time.sleep(0.25)
+        if echo_progress and (i % 5 == 0 or i == len(SYMBOLS)):
+            print('[progress] %d/%d' % (i, len(SYMBOLS)), flush=True)
+    px_map = dict(st.get('paper_px') or {})
+    # 现价（主网公开 ticker）：用于成交与止损判断；策略信号仍用已收 1h/日线
+    tickers = {}
+    try:
+        tickers = ex.fetch_tickers([sym_of(n) for n in SYMBOLS]) or {}
+    except Exception as e:
+        log.warning('PAPER 取 tickers 失败(用 1h 收盘价代替): %s', str(e)[:120])
+    for name, ctx in ctxs.items():
+        tk = tickers.get(sym_of(name)) or {}
+        last = tk.get('last') or tk.get('close')
+        px_map[name] = float(last) if last else float(ctx['price'])
+        try:
+            st.setdefault('day_change', {})[name] = round((ctx['price'] / float(ctx['d'][-1]) - 1) * 100, 2)
+        except Exception:
+            pass
+    st['paper_px'] = px_map
+
+    # 1) 已有虚拟持仓：先查止损，再让开仓策略决定去留
+    for name in list(ctxs.keys()):
+        sym = sym_of(name)
+        pos = st['real_pos'].get(sym)
+        if not pos:
+            continue
+        side = pos.get('side') or 'long'
+        entry = float(pos.get('entry') or 0)
+        px = float(px_map.get(name) or ctxs[name]['price'])
+        slp = float(pos.get('sl_pct') or (STRAT_BY_ID.get(pos.get('strategy') or 'S1') or STRAT_BY_ID['S1'])['sl'])
+        hit = px <= entry * (1 - slp) if side == 'long' else px >= entry * (1 + slp)
+        if hit:
+            paper_close(st, name, px, why='止损 %.1f%%' % (slp * 100))
+            continue
+        strat = STRAT_BY_ID.get(pos.get('strategy') or 'S1') or STRAT_BY_ID['S1']
+        ctx = dict(ctxs[name])
+        ctx['entry'] = entry
+        try:
+            keep = strat['fn'](ctx, side)
+        except Exception as e:
+            log.error('%s 策略 %s 信号异常: %s', name, pos.get('strategy'), str(e)[:120])
+            continue
+        if keep != side:
+            paper_close(st, name, px, why='%s 离场' % pos.get('strategy'))
+
+    # 2) 开仓：空仓标的按优先级仲裁（S1>S5>S2>S6>S4），每标的最多一个策略
+    opened = 0
+    for name, ctx in ctxs.items():
+        sym = sym_of(name)
+        if sym in st['real_pos']:
+            continue
+        if family_conflicts(st, name):
+            continue
+        if in_cooldown(st, sym):
+            continue
+        for strat in STRATS:
+            if pos_count(st, strat['id']) >= strat['max_pos']:
+                continue
+            try:
+                side = strat['fn'](ctx, None)
+            except Exception as e:
+                log.error('%s 策略 %s 开仓信号异常: %s', name, strat['id'], str(e)[:120])
+                continue
+            if not side:
+                continue
+            try:
+                fill_px = float(px_map.get(name) or ctx['price'])
+                if paper_open(st, name, side, strat, fill_px):
+                    opened += 1
+            except Exception as e:
+                log.warning('%s PAPER 开仓异常(%s)，跳过该票', name, str(e)[:100])
+            break
+    save_state(st)
+    return opened
+
+
 def equity_report(ex, st):
-    """总权益 = 起始 + 已平仓盈亏 + 当前持仓未实现盈亏。"""
+    """总权益 = 起始 + 已平仓盈亏 + 当前持仓未实现盈亏（PAPER：按本地虚拟价格算，不碰交易所）。"""
     realized = sum(t.get('pnl_usd', 0) for t in st['trades'])
     unreal = 0.0
-    try:
-        for p in ex.fetch_positions([sym_of(n) for n in SYMBOLS]):
-            if float(p.get('contracts') or 0):
-                unreal += float(p.get('unrealizedPnl') or 0)
-    except Exception as e:
-        log.warning('取未实现盈亏失败: %s', str(e)[:100])
+    if PAPER:
+        px_map = st.get('paper_px') or {}
+        for sym, rec in (st.get('real_pos') or {}).items():
+            name = rec.get('name') or sym.split('/')[0]
+            entry = float(rec.get('entry') or 0)
+            px = float(px_map.get(name) or entry)
+            qty = float(rec.get('amt') or 0)
+            sign = 1 if (rec.get('side') or 'long') == 'long' else -1
+            unreal += (px - entry) * qty * sign
+    else:
+        try:
+            for p in ex.fetch_positions([sym_of(n) for n in SYMBOLS]):
+                if float(p.get('contracts') or 0):
+                    unreal += float(p.get('unrealizedPnl') or 0)
+        except Exception as e:
+            log.warning('取未实现盈亏失败: %s', str(e)[:100])
     return {'realized': round(realized, 2), 'unrealized': round(unreal, 2),
             'equity': round(START_EQUITY + realized + unreal, 2)}
 
@@ -653,6 +816,18 @@ def write_status(ex, st):
         p['holdText'] = _htxt(p['holdHours'])
         p['dayChange'] = dchg.get(p['symbol'])
         p['cn'] = CN_NAME.get(p['symbol'], '')
+        entry = float(v.get('entry') or 0)
+        side = v.get('side') or 'long'
+        slp = float(v.get('sl_pct') or (STRAT_BY_ID.get(v.get('strategy') or 'S1') or STRAT_BY_ID['S1'])['sl'])
+        if entry:
+            p['sl'] = round(entry * (1 + slp) if side == 'short' else entry * (1 - slp), 6)
+        if PAPER:
+            px = float((st.get('paper_px') or {}).get(p['symbol']) or entry)
+            qty = float(v.get('amt') or 0)
+            sign = 1 if side == 'long' else -1
+            p['price'] = px
+            p['pnl'] = round((px - entry) * qty * sign, 4)
+            p['pnlPct'] = round((px / entry - 1) * 100 * sign, 2) if entry else 0.0
         pos_list.append(p)
     gross = sum(float(p.get('notional') or 0) for p in pos_list)
     margin_used = sum(float(p.get('margin') or 0) for p in pos_list)
@@ -676,6 +851,7 @@ def write_status(ex, st):
     payload = {
         'generatedAt': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
         'start': START_EQUITY, 'lev': LEV, 'loopMin': LOOP_MIN, 'dry': DRY,
+        'paper': PAPER, 'mode': 'paper' if PAPER else ('dry' if DRY else ('demo' if BN_DEMO else 'live')),
         'equity': eq['equity'], 'realized': eq['realized'], 'unrealized': eq['unrealized'],
         'returnPct': round((eq['equity'] / START_EQUITY - 1) * 100, 2),
         'cumPnl': round(cum_pnl, 4), 'cumPnlPct': round(cum_pnl / START_EQUITY * 100, 2),
@@ -690,6 +866,7 @@ def write_status(ex, st):
         'stats': stats, 'ranked': ranked,
         'positions': pos_list,
         'trades': len(st['trades']),
+        'tradeList': st['trades'][-30:][::-1],
         'log': st['log'][-30:],
     }
     try:
@@ -724,6 +901,35 @@ def main():
     algo_tools.set_symbol_map(ex.markets)
     st = load_state()
     mode = sys.argv[1] if len(sys.argv) > 1 else 'loop'
+    if PAPER:
+        if mode == 'once':
+            paper_decide(ex, st)
+            p = write_status(ex, st)
+            print(json.dumps({'equity': p['equity'], 'returnPct': p['returnPct'],
+                              'positions': len(p['positions']), 'trades': p['trades'],
+                              'paper': p.get('paper')}, indent=2, ensure_ascii=False))
+            return
+        log.info('竞技场启动[PAPER 模拟]：主网公开行情 + 本地虚拟账本（不调用下单接口）')
+        log.info('每 %.0fmin 决策，状态每 %.0fs 刷新；策略 %s',
+                 LOOP_MIN, STATUS_SEC,
+                 ' / '.join('%s(%d%%)' % (s['id'], s['weight'] * 100) for s in STRATS))
+        last_decide = 0.0
+        while True:
+            try:
+                now = time.time()
+                do_decide = (now - last_decide) >= LOOP_MIN * 60
+                if do_decide:
+                    paper_decide(ex, st)
+                    last_decide = now
+                p = write_status(ex, st)
+                if do_decide:
+                    log.info('PAPER 权益 %.2fU (%+.2f%%) 持仓 %d 笔 成交 %d 笔',
+                             p['equity'], p['returnPct'], len(p['positions']), p['trades'])
+            except Exception as e:
+                log.exception('本轮异常: %s', str(e)[:200])
+                time.sleep(min(STATUS_SEC, 60))
+                continue
+            time.sleep(STATUS_SEC)
     if mode == 'once':
         decide(ex, st, dry=(DRY or '--dry' in sys.argv))
         p = write_status(ex, st)

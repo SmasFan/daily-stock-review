@@ -263,8 +263,8 @@ def task_external(force=False):
 
 
 def task_ussim():
-    """更新美股模拟盘账本和网页快照；交易信号由策略硬规则决定。"""
-    run("美股模拟盘", ["scripts/us_sim.py"], 180)
+    """美股模拟盘已下线：入口/策略说明合并至币安统一页 binance.html；不再单独更新。"""
+    log("美股模拟盘已合并至币安统一页，不再单独运行（scripts/us_sim.py 仅保留归档）")
 
 
 def task_usclose():
@@ -292,7 +292,7 @@ def task_status():
         print("  " + " ".join(l.split()[:3]))
     print("\n数据新鲜度:")
     for f in ("review_data.json", "recommend_data.json", "tracking_data.json",
-              "external_data.json", "sim_live.json", "us-sim.json"):
+              "external_data.json", "sim_live.json", "binance_arena.json"):
         p = os.path.join(ROOT, "data", f)
         if os.path.exists(p):
             age = (time.time() - os.path.getmtime(p)) / 3600

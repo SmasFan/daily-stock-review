@@ -40,34 +40,34 @@ OLLAMA_URL = os.environ.get("DSR_OLLAMA", "http://localhost:11434")
 # 内置默认（config/llm_routing.json 可覆盖；环境变量优先级最高）
 DEFAULT_ROUTES = {
     "macro": {
-        "model": "workbuddy/deepseek-v4.1-flash",
+        "model": "auto/deepseek-v4.1-flash",
         "tier": "cloud", "web": True, "timeout": 60, "max_tokens": 1400,
-        "fallback": "local", "label": "云端 ds4.1",
+        "fallback": "local-draft", "label": "CommandCode · DeepSeek V4.1 Flash (宏观)",
     },
     "gate": {
-        "model": "group/local-code",
-        "tier": "local", "web": False, "timeout": 45, "max_tokens": 900,
-        "fallback": "ollama", "label": "本地 qwen3-coder",
+        "model": "auto/glm-5.3-flash",
+        "tier": "cloud", "web": False, "timeout": 45, "max_tokens": 900,
+        "fallback": "ollama", "label": "CommandCode · GLM-5.3-Flash (闸门快)",
     },
     "bn_gate": {
-        "model": "group/local-code",
-        "tier": "local", "web": False, "timeout": 30, "max_tokens": 900,
-        "fallback": "ollama", "label": "本地 qwen3-coder",
+        "model": "auto/glm-5.3-flash",
+        "tier": "cloud", "web": False, "timeout": 30, "max_tokens": 900,
+        "fallback": "ollama", "label": "CommandCode · GLM-5.3-Flash (币安闸门快)",
     },
     "candidates": {
-        "model": "group/local-code",
-        "tier": "local", "web": False, "timeout": 90, "max_tokens": 1400,
-        "fallback": "ollama", "label": "本地 qwen3-coder",
+        "model": "auto/deepseek-v4-pro",
+        "tier": "cloud", "web": False, "timeout": 90, "max_tokens": 1400,
+        "fallback": "ollama", "label": "CommandCode · DeepSeek V4 Pro (选股/买卖)",
     },
     "stock_news": {
-        "model": "group/local-code",
-        "tier": "local", "web": False, "timeout": 90, "max_tokens": 1200,
-        "fallback": "ollama", "label": "本地 qwen3-coder",
+        "model": "auto/glm-5.3-flash",
+        "tier": "cloud", "web": False, "timeout": 90, "max_tokens": 1200,
+        "fallback": "ollama", "label": "CommandCode · GLM-5.3-Flash (消息)",
     },
     "bn_review": {
-        "model": "group/local-code",
-        "tier": "local", "web": False, "timeout": 120, "max_tokens": 1800,
-        "fallback": "ollama", "label": "本地 qwen3-coder",
+        "model": "auto/deepseek-v4-pro",
+        "tier": "cloud", "web": False, "timeout": 120, "max_tokens": 1800,
+        "fallback": "ollama", "label": "CommandCode · DeepSeek V4 Pro (复盘)",
     },
 }
 
@@ -103,7 +103,7 @@ def _load_config():
         for k in routes:
             routes[k]["tier"] = "local"
             # ENV_MODEL 覆盖过（如 macro_local.py 传 ollama/...）就不再替换，但仍统一标签
-            if routes[k]["model"].startswith("workbuddy/"):
+            if routes[k]["model"].startswith(("workbuddy/", "auto/", "commandcode/")):
                 routes[k]["model"] = os.environ.get("DSR_LOCAL_MODEL", "group/local-all")
             routes[k]["label"] = "本地初稿（强制纯本地）"
     return routes

@@ -71,23 +71,30 @@ def _tencent_daily_rows(sym: str, count: int):
 # ---------------- 实时快照 ----------------
 
 def fetch_quotes(codes):
-    """批量拉取实时快照，返回 {code: quote_dict}。同花顺优先，失败回退腾讯。"""
-    if ths_api.available():
-        qs = ths_api.fetch_snapshot(codes)
-        if qs:
-            return qs
-    symbols = [tencent_symbol(c) for c in codes]
-    url = "https://qt.gtimg.cn/q=" + ",".join(symbols)
-    try:
-        raw = _get(url, encoding="gbk")
-    except Exception as e:
-        print(f"[data] 快照拉取失败: {e}")
-        return {}
-    out = {}
-    for code in codes:
-        q = parse_quote(raw, code)
-        if q:
-            out[code] = q
+    """股票/基金快照：保留同花顺有效值，腾讯逐票补缺及换手率。"""
+    codes = list(dict.fromkeys(codes))
+    out = ths_api.fetch_snapshot(codes) if ths_api.available() else {}
+    needed = [c for c in codes if c not in out or not out[c].get('name')
+              or out[c].get('turnover') is None or out[c].get('change') is None]
+    for i in range(0, len(needed), 100):
+        batch = needed[i:i + 100]
+        url = 'https://qt.gtimg.cn/q=' + ','.join(map(tencent_symbol, batch))
+        try:
+            raw = _get(url, encoding='gbk')
+        except Exception as e:
+            print(f'[data] 腾讯快照补查失败: {e}')
+            continue
+        for code in batch:
+            q = parse_quote(raw, code)
+            if not q:
+                continue
+            if code not in out:
+                out[code] = q
+                continue
+            primary = out[code]
+            for field, value in q.items():
+                if primary.get(field) in (None, ''):
+                    primary[field] = value
     return out
 
 
@@ -163,49 +170,46 @@ def _cache_path(key: str) -> str:
 def fetch_daily_kline(code: str, count: int = 320, use_cache: bool = True,
                       cache_max_age_hours: float = None):
     """拉取前复权日K线，返回 {dates, opens, closes, highs, lows, volumes}。带缓存。"""
+    if count < 1:
+        raise ValueError('日线根数必须为正数')
     cp = _cache_path(code)
+    short_cache = None
     if use_cache and os.path.exists(cp):
         age = time.time() - os.path.getmtime(cp)
         if age < (cache_max_age_hours if cache_max_age_hours is not None else CACHE_MAX_AGE_HOURS) * 3600:
             try:
                 with open(cp, "r", encoding="utf-8") as fp:
-                    return json.load(fp)
-            except Exception:
+                    cached = json.load(fp)
+                if len(cached['dates']) >= count:
+                    return {key: values[-count:] for key, values in cached.items()}
+                short_cache = cached
+            except (OSError, ValueError, KeyError, TypeError):
                 pass
     sym = tencent_symbol(code)
-    # 同花顺官方优先（需 API Key）；仅 A 股 6 位代码适用，指数/基金/港股走腾讯
+    # 同花顺按股票、ETF 分流；上市时间短或长期停牌时取更完整的一份，不拼接复权序列。
+    k = None
     if ths_api.available() and code.isdigit() and len(code) == 6:
-        k = None
         try:
-            k = ths_api.fetch_daily_kline(code, days=max(count, 60))
-        except Exception:
-            k = None
-        if k and len(k.get("dates") or []) >= 30:
-            out = k
-            try:
-                with open(cp, "w", encoding="utf-8") as fp:
-                    json.dump(out, fp)
-            except Exception:
-                pass
-            return out
-    rows = _tencent_daily_rows(sym, count)
-    if not rows:
+            k = ths_api.fetch_daily_kline(code, days=count)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            pass
+    rows = None if k and len(k['dates']) >= count else _tencent_daily_rows(sym, count)
+    if k and len(k['dates']) >= len(rows or []):
+        out = k
+    elif not rows:
         # 同花顺失败 + 腾讯三域名都没数据：只报一次，不再逐轮刷屏
         if code not in _WAF_LOGGED:
             _WAF_LOGGED.add(code)
             print(f"[data] {code} 日K拉取失败: 同花顺无数据且腾讯多域名无返回(WAF/不支持该标的)")
-        return None
-    dates, opens, closes, highs, lows, vols = [], [], [], [], [], []
-    for r in rows:
-        # r: [date, open, close, high, low, volume, ...]
-        dates.append(r[0])
-        opens.append(float(r[1]))
-        closes.append(float(r[2]))
-        highs.append(float(r[3]))
-        lows.append(float(r[4]))
-        vols.append(float(r[5]) if len(r) > 5 else 0.0)
-    out = {"dates": dates, "opens": opens, "closes": closes,
-           "highs": highs, "lows": lows, "volumes": vols}
+        return short_cache
+    else:
+        rows = rows[-count:]
+        out = {'dates': [r[0] for r in rows],
+               'opens': [float(r[1]) for r in rows],
+               'closes': [float(r[2]) for r in rows],
+               'highs': [float(r[3]) for r in rows],
+               'lows': [float(r[4]) for r in rows],
+               'volumes': [float(r[5]) if len(r) > 5 else 0.0 for r in rows]}
     try:
         with open(cp, "w", encoding="utf-8") as fp:
             json.dump(out, fp)
@@ -258,16 +262,24 @@ def fetch_daily_kline_long(code: str, count: int = 320, min_days: int = 750,
     # 腾讯接口：param=sym,day,start,end,count,qfq。count 上限 640，返回的是 [start,end] 内最后 count 根。
     # 通过循环把 end 不断设为当前最旧日期的前一天来翻页。
     end = datetime.now().strftime("%Y-%m-%d")
+    LONG_URLS = (
+        "https://web.ifzq.gtimg.cn/appstock/app/newfqkline/get?param={p}",
+        "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get?param={p}",
+        "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param={p}",
+    )
     for _ in range(12):
-        url = (f"https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
-               f"?param={sym},day,{start_hint},{end},{PAGE},qfq")
-        try:
-            raw = _get(url)
-            data = json.loads(raw)
-            node = data["data"][sym]
-            rows = node.get("qfqday") or node.get("day") or []
-        except Exception:
-            break
+        param = f"{sym},day,{start_hint},{end},{PAGE},qfq"
+        rows = []
+        for tmpl in LONG_URLS:
+            try:
+                raw = _get(tmpl.format(p=param))
+                data = json.loads(raw)
+                node = data["data"][sym]
+                rows = node.get("qfqday") or node.get("day") or []
+                if rows:
+                    break
+            except Exception:
+                continue
         if not rows:
             break
         rows_all = rows + rows_all
@@ -286,12 +298,18 @@ def fetch_daily_kline_long(code: str, count: int = 320, min_days: int = 750,
     # 分页接口对大 count 请求存在数据更新延迟（最新 1-2 个交易日可能缺失），
     # 用单次小请求(320根)核对并补齐最新交易日，避免回测数据滞后。
     try:
-        url_latest = (f"https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
-                      f"?param={sym},day,,,{320},qfq")
-        raw_l = _get(url_latest)
-        data_l = json.loads(raw_l)
-        node_l = data_l["data"][sym]
-        rows_l = node_l.get("qfqday") or node_l.get("day") or []
+        param_l = f"{sym},day,,,{320},qfq"
+        rows_l = []
+        for tmpl in LONG_URLS:
+            try:
+                raw_l = _get(tmpl.format(p=param_l))
+                data_l = json.loads(raw_l)
+                node_l = data_l["data"][sym]
+                rows_l = node_l.get("qfqday") or node_l.get("day") or []
+                if rows_l:
+                    break
+            except Exception:
+                continue
         if rows_l:
             latest_existing = rows[-1][0] if rows else ""
             # 用日期映射补齐缺失的最新交易日（按日期去重，保留小请求的更新版本）

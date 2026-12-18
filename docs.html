@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>策略说明 · 复盘/推荐/回测</title>
 <link rel="stylesheet" href="assets/css/common.css?v=4">
-<link rel="stylesheet" href="assets/css/smasfx.css?v=1">
+<link rel="stylesheet" href="assets/css/smasfx.css?v=2">
 <style>
 .docs-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:18px; align-items:start; }
 .doc-card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:20px; box-shadow:var(--shadow); }
@@ -24,8 +24,8 @@
 </head>
 <body>
 <div class="container" id="app"><div class="loading">加载中…</div></div>
-<script src="assets/js/common.js?v=3"></script>
-<script src="assets/js/smasfx-nav.js?v=1"></script>
+<script src="assets/js/common.js?v=4"></script>
+<script src="assets/js/smasfx-nav.js?v=3"></script>
 <script src="assets/js/rvui.js?v=2"></script>
 <script src="assets/js/stockchart.js?v=3"></script>
 <script>
@@ -201,6 +201,18 @@
             <li>回测结论：平均年化 2.58% → <b>3.07%</b>，平均回撤 -27.6% → <b>-26.2%</b>，交易次数减半</li>
             <li>诚实声明：优化后近半年仍平均跑输买入持有（-0.85%）——网格是辅助仓位工具，不是超额来源</li>
             <li>完整数据与待办清单见文档：<a href="docs/project-review-2026-08-06.md" target="_blank" rel="noopener">project-review-2026-08-06.md ↗</a></li>
+          </ul>
+        </div>
+
+        <div class="doc-card" style="border-color:var(--accent);">
+          <h3><span class="ic">${RV.ui.icon('chart-line')}</span>币安统一页与模型决策（2026-12-18）</h3>
+          <p class="muted">竞技场 / 全天候双向盘 / 15m 短线观察 / 策略说明四合一</p>
+          <ul>
+            <li>原美股模拟盘已停止独立运行，入口与策略归档合并至 <a href="binance.html">binance.html</a> 的「策略说明」标签</li>
+            <li>方案 2：Mac 全栈运行策略、账本、页面与模型；VPS 只做固定 IP 出口（sshd + tinyproxy），不跑策略、不存密钥</li>
+            <li>模型路由全部切到 CommandCode：宏观 auto/deepseek-v4.1-flash，闸门/消息 auto/glm-5.3-flash，选股/复盘 auto/deepseek-v4-pro</li>
+            <li>LLM 驱动回测：模型直接输出目标组合；最近 3 个月 deepseek-v4-pro +24.5% / MDD 24.2% / Sharpe 1.22，详见 <a href="binance-llm-bot/backtest/LLM_DECISION.md" target="_blank" rel="noopener">LLM_DECISION.md ↗</a></li>
+            <li>所有币安账户均为 PAPER 模拟，不连接真实资金；开机自启由本机 LaunchAgent 管理</li>
           </ul>
         </div>
       </div>

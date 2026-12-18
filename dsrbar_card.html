@@ -268,7 +268,7 @@ function renderDiv() {
   $('#dv-today').textContent = '今日 ' + pct(today);
   $('#dv-n').textContent = ps.length + ' 只';
   $('#dv-cash').textContent = fmt(cash, 0) + ' 元';
-  const chgs = ps.map(p => Number(p.last_chg)).filter(v => Number.isFinite(v));
+  const chgs = ps.map(p => Number(p.last_chg ?? NaN)).filter(v => Number.isFinite(v));
   const dayAvg = chgs.length ? chgs.reduce((a, b) => a + b, 0) / chgs.length : null;
   const dayEl = $('#dv-day');
   dayEl.textContent = dayAvg === null ? '当日涨幅待更新' : '当日涨幅均值 ' + pct(dayAvg);
@@ -277,7 +277,7 @@ function renderDiv() {
   $('#dv-pos').innerHTML = ps.length ? ps.map(p => {
     const shares = Number(p.shares) || 0, avg = Number(p.avg) || 0, last = Number(p.last) || 0;
     const g = avg ? (last / avg - 1) * 100 : 0;
-    const d = Number(p.last_chg);
+    const d = Number(p.last_chg ?? NaN);
     const lv = p.levels || {};
     const tp = avg ? avg * 1.15 : null;  // 红利策略止盈 = 成本×1.15（与看板一致）
     const lvLine = '<div class="lv"><em>回踩买</em><b class="b">' + fmt(lv.dip_price, 3) + '</b>'
@@ -290,7 +290,7 @@ function renderDiv() {
   }).join('') : '<div class="empty">尚未建仓</div>';
 
   const plan = (DIV.plan || []).filter(p => p.status !== 'full')
-    .sort((a, b) => (Number(a.dist_pct) || 0) - (Number(b.dist_pct) || 0)).slice(0, 10);
+    .sort((a, b) => (Number(a.dist_pct) || 0) - (Number(b.dist_pct) || 0));
   $('#dv-plan').innerHTML = plan.length ? plan.map(p => {
     const d = Number(p.dist_pct) || 0;
     return '<div class="plan"><span class="nm">' + (p.name || p.code) + '</span>'
@@ -363,7 +363,7 @@ function renderSim() {
   const pos = Object.values(byCode).map(g => {
     const p = g[0], sh = g.reduce((s, x) => s + (Number(x.shares) || 0), 0);
     const avg = Number(p.cost) || 0, last = Number(p.last ?? p.last_close ?? p.cost) || 0;
-    const dayChg = Number(p.last_chg);
+    const dayChg = Number(p.last_chg ?? NaN);
     const isDiv = p.kind === 'dividend' || p.strategy === 'dividend';
     // 红利账户是派生账本，没有 stop_atr/tp：止盈按红利策略 cost×1.15，清仓价从完整红利账本取
     const stop = isDiv ? (DIVLV[p.code] || null) : (p.stop_atr || p.stop_ma);

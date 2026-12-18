@@ -15,8 +15,9 @@
 约定：所有函数失败时返回 None / {}，不抛异常，由调用方回退到腾讯源。
 """
 import datetime
-import json
 import os
+from pathlib import Path
+import sys
 import time
 import urllib.parse
 
@@ -26,21 +27,46 @@ BASE_URL = "https://fuyao.aicubes.cn"
 TIMEOUT = 15
 
 
+def _credentials_path():
+    if sys.platform == 'darwin':
+        base = Path.home() / 'Library/Application Support'
+    elif os.name == 'nt':
+        base = Path(os.environ.get('APPDATA') or Path.home() / 'AppData/Roaming')
+    else:
+        base = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config')
+    return base / 'hithink-finance/credentials.env'
+
+
 def api_key():
-    """读取 API Key：环境变量 > 项目 .env 文件。"""
-    key = os.environ.get("HITHINK_FINANCE_API_KEY", "")
+    """环境变量 > 与官方 Skill 共用的私有凭据 > 兼容旧项目 .env。"""
+    key = os.environ.get('HITHINK_FINANCE_API_KEY', '').strip()
     if key:
-        return key.strip()
-    env_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")
+        return key
+    user_file = _credentials_path()
+    for path in (user_file, Path(__file__).resolve().parents[1] / '.env'):
+        try:
+            if path == user_file and (path.is_symlink() or (os.name != 'nt' and path.stat().st_mode & 0o077)):
+                continue
+            for line in path.read_text(encoding='utf-8').splitlines():
+                if line.strip().startswith('HITHINK_FINANCE_API_KEY='):
+                    return line.split('=', 1)[1].strip().strip('"').strip("'")
+        except (OSError, UnicodeError):
+            continue
+    return ''
+
+
+def _request(url, key):
+    options = dict(headers={'X-api-key': key}, timeout=TIMEOUT, allow_redirects=False)
     try:
-        with open(env_path, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if line.startswith("HITHINK_FINANCE_API_KEY="):
-                    return line.split("=", 1)[1].strip().strip('"').strip("'")
-    except OSError:
-        pass
-    return ""
+        return requests.get(url, **options)
+    except requests.exceptions.ProxyError:
+        # 本机代理退出后环境变量可能残留。只对官方域名且本地代理失败时尝试直连。
+        proxy = requests.utils.select_proxy(url, requests.utils.get_environ_proxies(url))
+        if not url.startswith(BASE_URL + '/') or urllib.parse.urlsplit(proxy or '').hostname not in ('localhost', '127.0.0.1', '::1'):
+            raise
+        with requests.Session() as session:
+            session.trust_env = False
+            return session.get(url, **options)
 
 
 def _get(path, params=None, retries=3, backoff=0.6):
@@ -59,11 +85,15 @@ def _get(path, params=None, retries=3, backoff=0.6):
         url = url + "?" + qs
     for attempt in range(max(1, retries)):
         try:
-            resp = requests.get(url, headers={"X-api-key": key}, timeout=TIMEOUT)
+            resp = _request(url, key)
             if resp.status_code == 429 or resp.status_code >= 500:
                 raise RuntimeError("http %d" % resp.status_code)
+            if resp.status_code != 200:
+                return None
             data = resp.json()
-        except Exception:
+            if isinstance(data, dict) and data.get('code') in (4001, 5001, 5002, 5003):
+                raise RuntimeError('retryable business error')
+        except (requests.RequestException, RuntimeError, ValueError):
             if attempt + 1 < retries:
                 time.sleep(backoff * (2 ** attempt))
                 continue
@@ -89,31 +119,33 @@ def _code_to_thscode(code):
     return code + ".SZ"
 
 
+def _is_fund(thscode):
+    return thscode.startswith(('5', '15', '16', '18'))
+
+
 def fetch_snapshot(codes):
-    """批量行情快照，返回 {code: quote_dict}（key 用原始 6 位代码）。"""
-    ths = [_code_to_thscode(c) for c in codes]
-    ths = [t for t in ths if t]
-    if not ths:
-        return {}
-    data = _get("/api/a-share/prices/snapshot", {"thscodes": ",".join(ths)})
-    if not data:
-        return {}
+    """股票和场内基金分开拉取；基金接口使用单数 thscode。"""
+    symbols = list(dict.fromkeys(filter(None, map(_code_to_thscode, codes))))
     out = {}
-    for it in data.get("item") or []:
-        code6 = (it.get("thscode") or "")[:6]
-        out[code6] = {
-            "name": it.get("name", ""),
-            "code": code6,
-            "price": it.get("last_price"),
-            "prevClose": it.get("prev_price"),
-            "open": it.get("open_price"),
-            "high": it.get("high_price"),
-            "low": it.get("low_price"),
-            "change": it.get("price_change_ratio_pct"),
-            "volume": it.get("volume"),
-            "amount": it.get("turnover"),
-            "source": "ths",
-        }
+    for fund, path, param in ((False, '/api/a-share/prices/snapshot', 'thscodes'),
+                              (True, '/api/fund/market/snapshot', 'thscode')):
+        group = [s for s in symbols if _is_fund(s) == fund]
+        for i in range(0, len(group), 100):
+            batch = group[i:i + 100]
+            data = _get(path, {param: ','.join(batch)}) or {}
+            for it in data.get('item') or []:
+                symbol = it.get('thscode')
+                if symbol not in batch or (it.get('last_price') or 0) <= 0:
+                    continue
+                code = symbol[:6]
+                out[code] = {
+                    'name': it.get('name', ''), 'code': code, 'source': 'ths',
+                    'price': it['last_price'], 'prevClose': it.get('prev_price'),
+                    'open': it.get('open_price'), 'high': it.get('high_price'),
+                    'low': it.get('low_price'), 'change': it.get('price_change_ratio_pct'),
+                    'volume': it.get('volume'), 'amount': it.get('turnover'),
+                    'turnover': it.get('turnover_ratio_pct'),
+                }
     return out
 
 
@@ -147,17 +179,19 @@ def fetch_snapshot_paged(limit=100, offset=0):
 
 
 def fetch_daily_kline(code, days=320):
-    """历史日 K（前复权），返回 {dates, opens, highs, lows, closes, volumes} 升序。
-    days 超过 10 年会被截断，按 320 默认即可。"""
+    """前复权日线升序，days 是目标交易日根数，不是自然日跨度。"""
     ths = _code_to_thscode(code)
-    if not ths:
+    if not ths or days < 1:
         return None
+    fund = _is_fund(ths)
     end_ms = int(time.time() * 1000)
-    start_ms = end_ms - days * 24 * 3600 * 1000
-    data = _get("/api/a-share/prices/historical", {
-        "thscode": ths, "interval": "1d",
-        "start": start_ms, "end": end_ms, "adjust": "forward",
-    })
+    # 给周末、节假日及停牌留余量。基金前复权固定，窗口最多 5 年；股票 10 年。
+    span = min(days * 2 + 15, (5 if fund else 10) * 365)
+    params = {'thscode': ths, 'interval': '1d', 'start': end_ms - span * 86400000, 'end': end_ms}
+    if not fund:
+        params['adjust'] = 'forward'
+    path = '/api/fund/market/historical' if fund else '/api/a-share/prices/historical'
+    data = _get(path, params)
     if not data or not data.get("item"):
         return None
     items = sorted(data["item"], key=lambda x: x["date_ms"])
@@ -165,8 +199,11 @@ def fetch_daily_kline(code, days=320):
         "dates": [],
         "opens": [], "highs": [], "lows": [], "closes": [], "volumes": [],
     }
-    for it in items:
-        dt = datetime.datetime.fromtimestamp(it["date_ms"] / 1000)
+    shanghai = datetime.timezone(datetime.timedelta(hours=8))
+    for it in items[-days:]:
+        if any(it.get(k) is None for k in ('open_price', 'high_price', 'low_price', 'close_price', 'volume')):
+            return None
+        dt = datetime.datetime.fromtimestamp(it["date_ms"] / 1000, shanghai)
         out["dates"].append(dt.strftime("%Y-%m-%d"))
         out["opens"].append(it.get("open_price"))
         out["highs"].append(it.get("high_price"))
@@ -179,7 +216,7 @@ def fetch_daily_kline(code, days=320):
 def fetch_valuations(codes):
     """批量估值快照，返回 {code6: {pe_ttm, pe_mrq, pb_mrq, ps_ttm, pcf_ttm}}。"""
     ths = [_code_to_thscode(c) for c in codes]
-    ths = [t for t in ths if t]
+    ths = [t for t in ths if t and not _is_fund(t)]
     if not ths:
         return {}
     out = {}

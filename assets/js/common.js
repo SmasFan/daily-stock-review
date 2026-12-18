@@ -67,61 +67,30 @@
     },
     /* 页头：34px 紧凑条（样式对齐 binance.html）—— 导航下拉 + 页面名 + 常用入口 + 更新时间 */
     header(title, subtitle, active, genTime) {
-      const navs = [
-        ['index', '工作台', 'index.html'],
-        ['review', '复盘', 'review.html'],
-        ['uptrend', '趋势', 'uptrend.html'],
-        ['mainline', '主线', 'mainline.html'],
-        ['recommend', '推荐', 'recommend.html'],
-        ['lowval', '低估值', 'lowval.html'],
-        ['institution', '资金', 'institution.html'],
-        ['macro', '宏观', 'macro.html'],
-        ['holdings', '持仓', 'holdings.html'],
-        ['backtest', '回测', 'backtest.html'],
-        ['tracking', '跟踪', 'tracking.html'],
-        ['metals', '期货', 'metals.html'],
-        ['industry', '产业', 'industry.html'],
-        ['sim', '模拟盘', 'sim.html'],
-        ['simlive', '实时模拟', 'sim_live.html'],
-        ['divsim', '红利池', 'sim_dividend.html'],
-        ['ussim', '美股模拟', 'us-sim.html'],
-        ['binance', '币安 Bot', 'binance.html'],
-        ['perp', '全天候盘', 'perp.html'],
-        ['docs', '说明', 'docs.html'],
-      ];
-      // 常显的常用入口（窄屏自动隐藏，只留「导航」下拉）
-      const quick = ['review', 'recommend', 'macro', 'holdings', 'simlive', 'divsim', 'ussim', 'binance', 'perp'];
+      // 导航菜单统一由 assets/js/smasfx-nav.js 提供并填充（唯一数据源）
       const act = active || 'index';
-      const quickHtml = quick.map(k => {
-        const n = navs.find(x => x[0] === k);
-        if (!n) return '';
-        return `<a href="${n[2]}"${k === act ? ' class="cur"' : ''}>${n[1]}</a>`;
-      }).join('');
-      const popHtml = navs.map(([k, label, href]) =>
-        `<a href="${href}"${k === act ? ' class="cur"' : ''}>${label}</a>`).join('');
       const metaHtml = (subtitle ? `<span class="sub">${subtitle}</span>` : '')
         + (genTime ? `<span class="time">生成于 ${genTime}</span>` : '');
-      const html = `<div class="tb">
+      const html = `<div class="tb" data-active="${act}">
         <button class="tb-btn" id="tb-nav-btn" aria-expanded="false">导航</button>
         <span class="tb-title">${title}</span>
-        <div class="tb-quick">${quickHtml}</div>
+        <div class="tb-quick" data-tb-quick></div>
         <span class="tb-sp"></span>
         <span class="tb-meta">${metaHtml}</span>
-        <div class="tb-pop" id="tb-nav-pop">
-          <div class="tb-head">页面导航 · 每日复盘工作台</div>
-          ${popHtml}
-          <a class="src" href="https://github.com/SmasFan/daily-stock-review" target="_blank" rel="noopener">项目源码 ↗</a>
-        </div>
+        <div class="tb-pop" id="tb-nav-pop"></div>
       </div>`;
       setTimeout(() => {
-        // 先清掉上一轮渲染提到 body 的旧条，再取当前页新生成的这条
-        document.querySelectorAll('body > .tb').forEach(el => el.remove());
-        const btn = document.getElementById('tb-nav-btn');
+        // 只清理上一轮残留的 .tb，不能删掉当前页新生成的这条（smasfx-nav 可能已提前把它提到 body）
+        const curBtn = document.getElementById('tb-nav-btn');
+        const curTb = curBtn && curBtn.closest('.tb');
+        document.querySelectorAll('body > .tb').forEach(el => {
+          if (el !== curTb) el.remove();
+        });
+        const btn = curBtn;
         const pop = document.getElementById('tb-nav-pop');
         // 把导航条提到 body 最前面 → 真正通栏（不受 .container 的 1280 宽和 24px 内边距限制）
-        const tb = btn && btn.closest('.tb');
-        if (tb && tb.parentElement !== document.body) {
-          document.body.insertBefore(tb, document.body.firstChild);
+        if (curTb && curTb.parentElement !== document.body) {
+          document.body.insertBefore(curTb, document.body.firstChild);
         }
         if (!btn || !pop || btn.__bound) return;
         btn.__bound = true;
