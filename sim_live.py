@@ -429,7 +429,7 @@ def dividend_account():
 # 通道（2026-11-08 起）：agent 队列 → llm_router 决策路由（短 JSON 纯本地）
 #   → ollama 直连兜底 → commandcode 付费云端（默认关）。见 config/llm_routing.json
 OLLAMA = "http://localhost:11434"
-LLM_MODEL = os.environ.get("DSR_LLM_MODEL", "qwen3-coder:30b")  # 本机实有模型；原 qwen3-vl:32b 不存在
+LLM_MODEL = os.environ.get("DSR_LLM_MODEL", "qwen3.5:9b")  # 交易候选/闸门统一使用 9B
 LLM_MAXTOK = int(os.environ.get("DSR_LLM_MAXTOK", "1024"))
 CC_URL = "https://api.commandcode.ai/provider/v1/chat/completions"
 CC_UA = "OpenAI/Python 1.99.0"
@@ -474,7 +474,8 @@ def _llm_chat_cc(system, user, timeout=120):
 def _llm_chat_ollama(system, user, timeout=480):
     import urllib.request
     body = json.dumps({
-        "model": LLM_MODEL, "stream": False,
+        "model": LLM_MODEL.removeprefix("ollama/"), "stream": False,
+        "think": False,
         "messages": [{"role": "system", "content": system},
                      {"role": "user", "content": user}],
         "format": "json",
