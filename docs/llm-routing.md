@@ -1,35 +1,28 @@
-# LLM 决策路由（2026-11-08 起）
+# LLM 决策路由（2026-12-21：交易 9B，辅助分析 27B）
 
 ## 结论依据
 
-`2026-11-08` 用 3 张卷 × 3 个模型（本地自动分派组、本地 27B 直连、云端 ds4.1）
-跑了 9 次请求，结果在 `/tmp/llm_compare_results.json`：
-
-| 决策类型 | 本地结论 | 云端 ds4.1 结论 | 采用 |
-| --- | --- | --- | --- |
-| A股 gate（7 条买入复核） | 7/7 allow | 7/7 allow | **纯本地**（结论一致，理由稍简） |
-| 币安 bn_trade（是否开仓） | hold / 0 仓位 | hold / 0 仓位 | **纯本地**（结论一致） |
-| 宏观 macro（长上下文 + 联网简报） | 中性 55 / 均衡，2 个板块，把 11/5 纳指大跌误写成 11/3 | 防御 42 / 防守，5 个板块，引用 678涨4633跌、创业板 -3.96%、PMI 49.3、地产 -18.1% | **云端 ds4.1** |
-
-延迟：ds4.1 `2.6–5.2s`；本地 27B `33.6–63.6s`（盘中 30s 闸门等不起）。
-因此短决策默认用 `qwen3-coder:30b`（~69 tok/s），不用 27B。
+`2026-12-21` 完成了本地 9B/27B 的币安半年对照和 A 股半年候选过滤对照。交易结果显示 9B 的风险收益优于 27B，因此采用交易 9B、辅助分析 27B 的固定分工。
 
 ## 路由表
+
+交易类路由不使用 27B 直接下单；27B 只生成宏观、消息和复盘辅助信息。
+
 
 配置文件：`config/llm_routing.json`，实现：`llm_router.py`。
 
 | kind | 用途 | model | tier | web |
 | --- | --- | --- | --- | --- |
-| `macro` | 宏观消息面 | `workbuddy/deepseek-v4.1-flash` | cloud | 是 |
-| `gate` | A股盘中成交前复核 | `group/local-code` | local | 否 |
-| `bn_gate` | 币安成交前复核 | `group/local-code` | local | 否 |
-| `candidates` | 模拟盘候选股批量评审 | `group/local-code` | local | 否 |
-| `stock_news` | 6 股池个股消息面 | `group/local-code` | local | 否 |
-| `bn_review` | 币安事后复盘 | `group/local-code` | local | 否 |
+| macro | 宏观辅助分析 | ollama/qwen3.8:27b-q4_K_M | local | 否 |
+| gate | A股盘中成交前复核 | ollama/qwen3.5:9b | local | 否 |
+| bn_gate | 币安成交前复核 | ollama/qwen3.5:9b | local | 否 |
+| candidates | A股候选股交易决策 | ollama/qwen3.5:9b | local | 否 |
+| stock_news | 个股消息辅助分析 | ollama/qwen3.8:27b-q4_K_M | local | 否 |
+| bn_review | 币安事后辅助复盘 | ollama/qwen3.8:27b-q4_K_M | local | 否 |
 
 - 未知 kind 一律按本地短决策处理，**绝不出网**。
-- Magpie 不可达 → 直连 `ollama/qwen3-coder:30b`（纯本地）。
-- 宏观云端失败 → 本地初稿，backend 显式标 `local-draft: ...`，不会伪装成正式判断。
+- 交易路由始终由 9B 返回开平仓复核，27B 的宏观、消息和复盘结果只作为上下文或报告。
+- 本地模型调用失败时，交易闸门按原有安全逻辑放行或保持规则结果，不切换到 27B 直接下单。
 - 每次调用写 `data/llm_route_log.jsonl`（kind/model/served/backend/耗时/成功与否）。
 
 ## 宏观「联网」
@@ -61,8 +54,9 @@
 | --- | --- | --- |
 | `DSR_LLM_LOCAL_ONLY` | `0` | `1` 时连宏观也强制纯本地（`group/local-all`），断网/隐私场景 |
 | `DSR_MACRO_MODEL` | — | 覆盖宏观模型 |
-| `DSR_DECISION_MODEL` | — | 覆盖五个短决策模型 |
-| `DSR_LOCAL_MODEL` | `qwen3-coder:30b` | Magpie 挂掉时直连 ollama 的模型 |
+| `DSR_DECISION_MODEL` | — | 覆盖 gate / bn_gate / candidates 的 9B 交易模型 |
+| `DSR_AUX_MODEL` | — | 覆盖 macro / stock_news / bn_review 的辅助模型 |
+| `DSR_LOCAL_MODEL` | `qwen3.8:27b-q4_K_M` | 未知路由的本地兜底模型 |
 | `DSR_MAGPIE_URL` | `http://127.0.0.1:3425/v1` | Magpie 端点 |
 | `DSR_MACRO_AGENT` | `0` | 恢复宏观的人工队列登记 |
 | `BN_LLM_GATE_ROUTER` | `1` | 币安成交前复核是否走本地模型 |
@@ -77,7 +71,7 @@
 
 | 文件 | 改动 |
 | --- | --- |
-| `macro_llm.py` | macro → 云端 ds4.1 + 联网简报；stock_news → 本地；`out.route` 记录路由与简报元数据 |
+| `macro_llm.py` | macro / stock_news → 本地 27B 辅助分析；`out.route` 记录路由与简报元数据 |
 | `sim_live.py` | `gate` / `candidates` 先走 `llm_router`，失败退 ollama 直连 |
 | `binance-llm-bot/llm_gate.py` | 新增 `_call_local()`，队列 → 本地模型 →（可选）云端 |
 | `binance-llm-bot/review.py` | 新增 `_review_local()`，队列等 35 分钟改为 0 |

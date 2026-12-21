@@ -1,17 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""统一 LLM 决策路由（2026-11-08 本地 vs 云端 ds4.1 对比结论落地）。
+"""统一 LLM 决策路由（交易 9B，辅助分析 27B）。
 
 对比实测（3 张卷 × 3 模型，9 次全部 JSON 合规）：
-  - 交易类短 JSON（gate / bn_gate / candidates / stock_news / bn_review）
-    本地 27B 与云端 ds4.1 结论一致（gate 7/7 allow、币安 hold 0 仓位），
-    且短 JSON 不需要长上下文推理 → **固定走纯本地模型，不出网**。
-  - 宏观（macro）长上下文 + 联网简报：本地 27B 偏乐观（中性 55/均衡、
-    仅 2 个板块、把 11/5 纳指大跌误写成 11/3），云端 ds4.1 给防御 42/防守、
-    5 个板块并引用 678涨4633跌 / 创业板 -3.96% / PMI 49.3 → **宏观走云端 ds4.1**，
-    本地只在云端不可用时做「初稿」并显式标记。
-  - 耗时：ds4.1 2.6~5.2s；本地 27B 33.6~63.6s（盘中 30s 闸门等不起），
-    因此短决策本地默认用 qwen3-coder:30b（69 tok/s）而不是 27B。
+  - 交易决策（gate / bn_gate / candidates）固定走本地 Qwen3.5 9B，
+    适合短 JSON 和盘中低延迟，不让辅助模型直接决定开平仓。
+  - 辅助分析（macro / stock_news / bn_review）固定走本地 Qwen3.8 27B，
+    只提供宏观、消息和复盘意见；调用方不得把这些结果当作直接交易指令。
 
 通道：全部经本机 Magpie OpenAI 兼容端点 http://127.0.0.1:3425/v1
       （apiKey=magpie；group/* 纯本地，workbuddy/* 云端）。
@@ -40,34 +35,34 @@ OLLAMA_URL = os.environ.get("DSR_OLLAMA", "http://localhost:11434")
 # 内置默认（config/llm_routing.json 可覆盖；环境变量优先级最高）
 DEFAULT_ROUTES = {
     "macro": {
-        "model": "auto/deepseek-v4.1-flash",
-        "tier": "cloud", "web": True, "timeout": 60, "max_tokens": 1400,
-        "fallback": "local-draft", "label": "CommandCode · DeepSeek V4.1 Flash (宏观)",
+        "model": "ollama/qwen3.8:27b-q4_K_M",
+        "tier": "local", "web": False, "timeout": 120, "max_tokens": 1600,
+        "fallback": "none", "label": "本地 Qwen3.8 27B（宏观辅助分析）",
     },
     "gate": {
-        "model": "auto/glm-5.3-flash",
-        "tier": "cloud", "web": False, "timeout": 45, "max_tokens": 900,
-        "fallback": "ollama", "label": "CommandCode · GLM-5.3-Flash (闸门快)",
+        "model": "ollama/qwen3.5:9b",
+        "tier": "local", "web": False, "timeout": 45, "max_tokens": 700,
+        "fallback": "none", "label": "本地 Qwen3.5 9B（闸门）",
     },
     "bn_gate": {
-        "model": "auto/glm-5.3-flash",
-        "tier": "cloud", "web": False, "timeout": 30, "max_tokens": 900,
-        "fallback": "ollama", "label": "CommandCode · GLM-5.3-Flash (币安闸门快)",
+        "model": "ollama/qwen3.5:9b",
+        "tier": "local", "web": False, "timeout": 45, "max_tokens": 700,
+        "fallback": "none", "label": "本地 Qwen3.5 9B（币安闸门）",
     },
     "candidates": {
-        "model": "auto/deepseek-v4-pro",
-        "tier": "cloud", "web": False, "timeout": 90, "max_tokens": 1400,
-        "fallback": "ollama", "label": "CommandCode · DeepSeek V4 Pro (选股/买卖)",
+        "model": "ollama/qwen3.5:9b",
+        "tier": "local", "web": False, "timeout": 60, "max_tokens": 900,
+        "fallback": "none", "label": "本地 Qwen3.5 9B（交易决策/候选）",
     },
     "stock_news": {
-        "model": "auto/glm-5.3-flash",
-        "tier": "cloud", "web": False, "timeout": 90, "max_tokens": 1200,
-        "fallback": "ollama", "label": "CommandCode · GLM-5.3-Flash (消息)",
+        "model": "ollama/qwen3.8:27b-q4_K_M",
+        "tier": "local", "web": False, "timeout": 150, "max_tokens": 1200,
+        "fallback": "none", "label": "本地 Qwen3.8 27B（消息辅助分析）",
     },
     "bn_review": {
-        "model": "auto/deepseek-v4-pro",
-        "tier": "cloud", "web": False, "timeout": 120, "max_tokens": 1800,
-        "fallback": "ollama", "label": "CommandCode · DeepSeek V4 Pro (复盘)",
+        "model": "ollama/qwen3.8:27b-q4_K_M",
+        "tier": "local", "web": False, "timeout": 180, "max_tokens": 1600,
+        "fallback": "none", "label": "本地 Qwen3.8 27B（复盘辅助分析）",
     },
 }
 
@@ -77,8 +72,8 @@ ENV_MODEL = {
     "gate": "DSR_DECISION_MODEL",
     "bn_gate": "DSR_DECISION_MODEL",
     "candidates": "DSR_DECISION_MODEL",
-    "stock_news": "DSR_DECISION_MODEL",
-    "bn_review": "DSR_DECISION_MODEL",
+    "stock_news": "DSR_AUX_MODEL",
+    "bn_review": "DSR_AUX_MODEL",
 }
 # 强制纯本地：设 1 后连宏观都不出网（隐私/断网场景）
 LOCAL_ONLY = os.environ.get("DSR_LLM_LOCAL_ONLY", "0").lower() in ("1", "true", "yes", "on")
@@ -113,7 +108,7 @@ def route_of(kind):
     """返回该决策类型的路由配置（未知类型按本地短决策处理，绝不出网）。"""
     r = _load_config().get(kind)
     if r is None:
-        r = dict(DEFAULT_ROUTES["gate"])
+        r = dict(_load_config().get("gate", DEFAULT_ROUTES["gate"]))
         r["label"] = "本地（默认）"
     return r
 
@@ -149,10 +144,12 @@ def _chat_magpie(model, system, user, timeout, max_tokens):
     return content, served
 
 
-def _chat_ollama(system, user, timeout, max_tokens):
-    model = os.environ.get("DSR_LOCAL_MODEL", "qwen3-coder:30b")
+def _chat_ollama(system, user, timeout, max_tokens, model=None):
+    model = model or os.environ.get("DSR_LOCAL_MODEL", "qwen3.8:27b-q4_K_M")
+    model = model.removeprefix("ollama/")
     body = json.dumps({
         "model": model, "stream": False,
+        "think": False,
         "messages": [{"role": "system", "content": system},
                      {"role": "user", "content": user}],
         "format": "json",
@@ -171,11 +168,8 @@ def _chat_ollama(system, user, timeout, max_tokens):
 def chat(kind, system, user, expect_json=True, timeout=None, meta=None):
     """按决策类型路由一次 LLM 调用，返回 (content, backend)。
 
-    backend 形如：
-      "workbuddy/deepseek-v4.1-flash"（宏观正选）
-      "group/local-code → ollama/qwen3-coder:30b"（短决策正选）
-      "ollama/qwen3-coder:30b (fallback)"（Magpie 挂了，直连本地）
-      "local-draft: ..."（宏观云端失败后的本地初稿）
+    backend 形如 ollama/qwen3.5:9b 或 ollama/qwen3.8:27b-q4_K_M。
+    交易类 kind 返回 9B，辅助分析类 kind 返回 27B。
     expect_json=True 时会校验返回能抠出 JSON（容错 ```json 包裹）。
     """
     r = route_of(kind)
@@ -197,6 +191,21 @@ def chat(kind, system, user, expect_json=True, timeout=None, meta=None):
             errs.append("JSON非法(%s)" % str(e)[:60])
             return False
 
+    # 本地路由直接访问 Ollama，避免 CommandCode/Magpie 额度或网络状态影响交易判断。
+    local_model = r.get("local_model") or model
+    if r.get("tier") == "local":
+        try:
+            c, served = _chat_ollama(system, user, tmo, maxtok, local_model)
+            if _ok(c):
+                backend = served
+                _log(kind, local_model, served, backend, time.time() - t0, True)
+                return c, backend
+            errs.append("ollama 内容不合格")
+        except Exception as e:
+            errs.append("ollama %s: %s" % (local_model, str(e)[:100]))
+        _log(kind, local_model, "", "failed", time.time() - t0, False, "; ".join(errs))
+        raise RuntimeError("LLM 路由 %s 本地失败: %s" % (kind, "; ".join(errs)))
+
     try:
         c, served = _chat_magpie(model, system, user, tmo, maxtok)
         if _ok(c):
@@ -209,7 +218,7 @@ def chat(kind, system, user, expect_json=True, timeout=None, meta=None):
 
     # 降级：一律回纯本地（宏观此时只算「初稿」，由 backend 显式标记）
     try:
-        c, served = _chat_ollama(system, user, tmo, maxtok)
+        c, served = _chat_ollama(system, user, tmo, maxtok, local_model)
         if _ok(c):
             backend = ("local-draft: " + served) if r["tier"] == "cloud" else (served + " (fallback)")
             _log(kind, model, served, backend, time.time() - t0, True, "; ".join(errs))

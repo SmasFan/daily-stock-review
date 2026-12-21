@@ -28,12 +28,12 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-# 统一 LLM 行为（2026-11-08 起按决策路由，见 config/llm_routing.json）：
-#   宏观 → 云端 ds4.1 + 联网简报；短 JSON 决策 → 纯本地 group/local-code
+# 统一 LLM 行为（按决策路由，见 config/llm_routing.json）：
+#   交易决策 → 本地 Qwen3.5 9B；宏观/消息/复盘辅助 → 本地 Qwen3.8 27B
 #   agent 队列只做人工接管，不空等；付费 commandcode 云端默认关闭
 DEFAULT_ENV = {
-    "DSR_LLM_MODEL": os.environ.get("DSR_LLM_MODEL", "qwen3-coder:30b"),
-    "DSR_LOCAL_MODEL": os.environ.get("DSR_LOCAL_MODEL", "qwen3-coder:30b"),
+    "DSR_LLM_MODEL": os.environ.get("DSR_LLM_MODEL", "qwen3.5:9b"),
+    "DSR_LOCAL_MODEL": os.environ.get("DSR_LOCAL_MODEL", "qwen3.8:27b-q4_K_M"),
     "DSR_LLM_MAXTOK": os.environ.get("DSR_LLM_MAXTOK", "800"),
     "DSR_AGENT_WAIT": os.environ.get("DSR_AGENT_WAIT", "8"),
     "AGENT_LLM_WAIT": os.environ.get("AGENT_LLM_WAIT", "8"),

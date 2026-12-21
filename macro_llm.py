@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""LLM 宏观消息面观察（2026-11-08 起按决策路由：宏观走云端 ds4.1 + 联网简报）。
+"""LLM 宏观消息面观察（宏观/消息走本地 27B 辅助分析，交易决策走 9B）。
 
 用法:
   python3 macro_llm.py                # 宏观(财经全流 + 联网简报) + 重点个股消息面 → LLM 判断
@@ -35,13 +35,13 @@ import web_brief
 
 OUT = os.path.join(BASE_DIR, "data", "macro_llm_data.json")
 # LLM 后端（2026-11-08 起：统一走 llm_router 决策路由）
-#   macro      → workbuddy/deepseek-v4.1-flash（云端 ds4.1，长上下文 + 联网简报更稳）
-#   stock_news → group/local-code（纯本地，短 JSON 与云端结论一致）
+#   macro      → ollama/qwen3.8:27b-q4_K_M（辅助分析）
+#   stock_news → ollama/qwen3.8:27b-q4_K_M（辅助分析）
 #   路由失败  → 直连 ollama 本地初稿（显式标记 local-draft）
 # 旧的 commandcode 付费通道保留为最后兜底，仍受 AGENT_LLM_ALLOW_CLOUD 控制（默认关）。
 # config/llm_routing.json 可改模型；DSR_LLM_LOCAL_ONLY=1 强制全本地。
 OLLAMA = os.environ.get("DSR_OLLAMA", "http://localhost:11434")
-MODEL = os.environ.get("DSR_LLM_MODEL", "qwen3-coder:30b")  # ollama 本地模型（原默认 qwen3-vl:32b 本机不存在）
+MODEL = os.environ.get("DSR_LLM_MODEL", "qwen3.8:27b-q4_K_M")  # 宏观/消息辅助分析模型
 CLOUD_MODEL = "deepseek/deepseek-v4-flash"
 # 输出长度上限：本地模型最大的浪费是话多，800 token 足够宏观看板字段
 MAX_TOKENS = int(os.environ.get("DSR_LLM_MAXTOK", "800"))
@@ -91,7 +91,8 @@ def _call_ollama(system, user, timeout=240):
     import urllib.request
     stream = os.environ.get("DSR_LLM_STREAM", "0") in ("1", "true", "yes", "on")
     body = json.dumps({
-        "model": MODEL, "stream": stream,
+        "model": MODEL.removeprefix("ollama/"), "stream": stream,
+        "think": False,
         "messages": [{"role": "system", "content": system},
                      {"role": "user", "content": user}],
         "format": "json",

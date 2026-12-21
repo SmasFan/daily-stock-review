@@ -8,7 +8,7 @@
 - 费用：双边各 0.04%；按日收盘盯市；决策不使用未来数据
 
 用法:
-  python3 binance-llm-bot/backtest/llm_decision_backtest.py --model auto/deepseek-v4-pro --every 3
+  python3 binance-llm-bot/backtest/llm_decision_backtest.py --model ollama/qwen3.5:9b --every 3
 """
 import argparse
 import csv
@@ -25,6 +25,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 DATA_DIR = os.path.join(HERE, 'data_binance')
 OUT_DIR = os.path.join(ROOT, 'data')
 MAGPIE_URL = 'http://127.0.0.1:3425/v1/chat/completions'
+OLLAMA_URL = 'http://127.0.0.1:11434/api/chat'
 MAGPIE_KEY = 'magpie'
 FEE = 0.0004
 ALL = ['AMZN', 'COIN', 'CRCL', 'EWJ', 'GOOGL', 'HOOD', 'INTC', 'META', 'MSTR',
@@ -137,19 +138,31 @@ def rsi14(c, i, n=14):
 
 
 def call_llm(model, sys_msg, user_msg, timeout=120, max_tokens=900):
-    body = json.dumps({'model': model, 'stream': False,
+    local = model.removeprefix('ollama/')
+    is_local = model.startswith('ollama/')
+    body = json.dumps({'model': local if is_local else model, 'stream': False,
+                       'think': False,
                        'messages': [{'role': 'system', 'content': sys_msg},
                                     {'role': 'user', 'content': user_msg}],
-                       'temperature': 0.0, 'max_tokens': max_tokens,
+                       'temperature': 0.0,
+                       'max_tokens': max_tokens,
+                       'options': {'num_predict': max_tokens, 'num_ctx': 16384},
                        'reasoning_effort': 'none'}).encode()
     op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    req = urllib.request.Request(MAGPIE_URL, data=body, headers={
-        'Authorization': 'Bearer ' + MAGPIE_KEY, 'Content-Type': 'application/json'})
+    if is_local:
+        req = urllib.request.Request(OLLAMA_URL, data=body, headers={
+            'Content-Type': 'application/json'})
+    else:
+        req = urllib.request.Request(MAGPIE_URL, data=body, headers={
+            'Authorization': 'Bearer ' + MAGPIE_KEY, 'Content-Type': 'application/json'})
     t0 = time.time()
     with op.open(req, timeout=timeout) as r:
         d = json.loads(r.read().decode())
     dt = time.time() - t0
-    content = d['choices'][0]['message']['content'].strip()
+    if is_local:
+        content = (d.get('message') or {}).get('content', '').strip()
+    else:
+        content = d['choices'][0]['message']['content'].strip()
     usage = d.get('usage') or {}
     return content, dt, usage
 
@@ -164,7 +177,13 @@ def parse_targets(text, cur_weights):
     i, j = t.find('{'), t.rfind('}')
     if i < 0 or j <= i:
         raise ValueError('无 JSON')
-    obj = json.loads(t[i:j + 1])
+    raw = t[i:j + 1]
+    try:
+        obj = json.loads(raw)
+    except json.JSONDecodeError:
+        # 本地模型偶尔在数组/对象末尾多一个逗号；修复格式噪声，不改变字段内容。
+        import re
+        obj = json.loads(re.sub(r",(\s*[}\]])", r"\1", raw))
     rows = obj.get('targets')
     if not isinstance(rows, list):
         raise ValueError('缺少 targets 列表')
@@ -214,7 +233,8 @@ def metrics(curve):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--model', default='auto/deepseek-v4-pro')
+    # 交易决策固定以 9B 为默认；27B 只在 macro/stock_news/bn_review 等辅助分析路由使用。
+    ap.add_argument('--model', default='ollama/qwen3.5:9b')
     ap.add_argument('--every', type=int, default=3)
     ap.add_argument('--start', default='2026-09-18')
     ap.add_argument('--end', default='2026-12-17')

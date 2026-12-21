@@ -1,5 +1,5 @@
 {
-  "_note": "2026-12-18 切换：所有决策模型统一走 CommandCode（经本机 Magpie 的 auto/* 路由组；直接 commandcode/* 被 Cloudflare 403，auto/* 可用）。按决策分配：宏观/闸门/消息用 DeepSeek V4.1 Flash 或 GLM-5.3-Flash，选股/复盘用 DeepSeek V4 Pro。模型调用只在 Mac 侧；VPS 只做币安数据/指令中转。DSR_LLM_LOCAL_ONLY=1 仍可强制本地兜底。",
+  "_note": "2026-12-21：交易决策统一用本机 Qwen3.5 9B；Qwen3.8 27B 只做宏观、消息和复盘辅助分析，不直接决定开平仓。",
   "_evidence": {
     "date": "2026-11-08",
     "tasks": 3,
@@ -16,58 +16,64 @@
   },
   "routes": {
     "macro": {
-      "model": "auto/deepseek-v4.1-flash",
-      "tier": "cloud",
-      "web": true,
-      "timeout": 60,
-      "max_tokens": 1400,
-      "fallback": "local-draft",
-      "label": "CommandCode · DeepSeek V4.1 Flash (宏观)"
-    },
-    "gate": {
-      "model": "auto/glm-5.3-flash",
-      "tier": "cloud",
-      "web": false,
-      "timeout": 45,
-      "max_tokens": 900,
-      "fallback": "ollama",
-      "label": "CommandCode · GLM-5.3-Flash (闸门快)"
-    },
-    "bn_gate": {
-      "model": "auto/glm-5.3-flash",
-      "tier": "cloud",
-      "web": false,
-      "timeout": 30,
-      "max_tokens": 900,
-      "fallback": "ollama",
-      "label": "CommandCode · GLM-5.3-Flash (币安闸门快)"
-    },
-    "candidates": {
-      "model": "auto/deepseek-v4-pro",
-      "tier": "cloud",
-      "web": false,
-      "timeout": 90,
-      "max_tokens": 1400,
-      "fallback": "ollama",
-      "label": "CommandCode · DeepSeek V4 Pro (选股/买卖)"
-    },
-    "stock_news": {
-      "model": "auto/glm-5.3-flash",
-      "tier": "cloud",
-      "web": false,
-      "timeout": 90,
-      "max_tokens": 1200,
-      "fallback": "ollama",
-      "label": "CommandCode · GLM-5.3-Flash (消息)"
-    },
-    "bn_review": {
-      "model": "auto/deepseek-v4-pro",
-      "tier": "cloud",
+      "model": "ollama/qwen3.8:27b-q4_K_M",
+      "tier": "local",
       "web": false,
       "timeout": 120,
-      "max_tokens": 1800,
-      "fallback": "ollama",
-      "label": "CommandCode · DeepSeek V4 Pro (复盘)"
+      "max_tokens": 1600,
+      "fallback": "none",
+      "label": "本地 Qwen3.8 27B（宏观）",
+      "local_model": "ollama/qwen3.8:27b-q4_K_M"
+    },
+    "gate": {
+      "model": "ollama/qwen3.5:9b",
+      "tier": "local",
+      "web": false,
+      "timeout": 45,
+      "max_tokens": 700,
+      "fallback": "none",
+      "label": "本地 Qwen3.5 9B（闸门）",
+      "local_model": "ollama/qwen3.5:9b"
+    },
+    "bn_gate": {
+      "model": "ollama/qwen3.5:9b",
+      "tier": "local",
+      "web": false,
+      "timeout": 45,
+      "max_tokens": 700,
+      "fallback": "none",
+      "label": "本地 Qwen3.5 9B（币安闸门）",
+      "local_model": "ollama/qwen3.5:9b"
+    },
+    "candidates": {
+      "model": "ollama/qwen3.5:9b",
+      "tier": "local",
+      "web": false,
+      "timeout": 60,
+      "max_tokens": 900,
+      "fallback": "none",
+      "label": "本地 Qwen3.5 9B（交易决策/候选）",
+      "local_model": "ollama/qwen3.5:9b"
+    },
+    "stock_news": {
+      "model": "ollama/qwen3.8:27b-q4_K_M",
+      "tier": "local",
+      "web": false,
+      "timeout": 150,
+      "max_tokens": 1200,
+      "fallback": "none",
+      "label": "本地 Qwen3.8 27B（消息辅助分析）",
+      "local_model": "ollama/qwen3.8:27b-q4_K_M"
+    },
+    "bn_review": {
+      "model": "ollama/qwen3.8:27b-q4_K_M",
+      "tier": "local",
+      "web": false,
+      "timeout": 180,
+      "max_tokens": 1600,
+      "fallback": "none",
+      "label": "本地 Qwen3.8 27B（复盘）",
+      "local_model": "ollama/qwen3.8:27b-q4_K_M"
     }
   }
 }
