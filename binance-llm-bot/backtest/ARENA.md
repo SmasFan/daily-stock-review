@@ -72,3 +72,4 @@ trader100.py / trader_short.py 保留在仓库里作为回退，但不再由 wat
 - S6 均衡打分参数已优化：开仓阈值 0.85 / 离场阈值 0.45 / 止损 2.5%（无 profit_guard 口径，全期 +23.9% / MDD 12.1% / Sharpe 1.26；近 3 个月 +17.8% / MDD 12.1% / Sharpe 1.40），已写入 `direction_score.py`。
 - 新增 15m 短线独立观察策略 `short15m_paper.py`（MACD+KDJ+可复现 AI 代理评分），不占主账户 100U。
 - 模型决策研究见 [LLM_DECISION.md](LLM_DECISION.md)。
+- 候选 A/B/C 与 S1 的三个月、半年同口径结果见 [THREE_STRATEGIES.md](THREE_STRATEGIES.md)。

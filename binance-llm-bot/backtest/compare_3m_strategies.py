@@ -22,7 +22,8 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 D = os.path.join(HERE, 'data')
-START = '2026-09-18'
+START = os.environ.get('COMPARE_START', '2026-09-18')
+END = os.environ.get('COMPARE_END', '2026-12-18')
 START_MS = int(dt.datetime.strptime(START, '%Y-%m-%d').replace(tzinfo=dt.timezone.utc).timestamp() * 1000)
 END_MS = int(dt.datetime.strptime('2026-12-19', '%Y-%m-%d').replace(tzinfo=dt.timezone.utc).timestamp() * 1000)
 
@@ -77,7 +78,7 @@ def run_existing():
     from unified_compare import SCORE_CFG, SL_BASE, run_strat
     from unified_sweep import DTH
     syms = ALL
-    warm_ms = int(dt.datetime.strptime('2026-06-01', '%Y-%m-%d').replace(tzinfo=dt.timezone.utc).timestamp() * 1000)
+    warm_ms = int(dt.datetime.strptime(os.environ.get('COMPARE_WARM', '2026-06-01'), '%Y-%m-%d').replace(tzinfo=dt.timezone.utc).timestamp() * 1000)
     cache = {}
     for s in syms:
         h = [r for r in load(s, '1h') if r[0] >= warm_ms]
@@ -434,7 +435,7 @@ def main():
     print('\n--- 现有附加观察：15m 短线策略（MACD+KDJ+AI代理：align SL1.5%/TP3% noSigExit cd96） ---')
     try:
         from backtest_15m_ai import simulate
-        r = simulate(ALL, START, mode='align', sl=0.015, tp=0.03, ai_th=0.875, ai_exit=0,
+        r = simulate(ALL, START, end_date=END, mode='align', sl=0.015, tp=0.03, ai_th=0.875, ai_exit=0,
                      cooldown_bars=96, exit_on_signal=False)
         print('  收益%+7.1f%% MDD%5.1f%% Sh%5.2f | 交易%4d 胜率%5.1f%% PF%4.2f (%s→%s)' % (
             r['total'] * 100, r['mdd'] * 100, r['sharpe'], r['trades'], r['win_rate'], r['pf'],

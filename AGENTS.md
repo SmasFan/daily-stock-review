@@ -23,6 +23,18 @@
 - **坑**：smasfx 无 git 仓库（`git status` 报 128），改动只落本地，重启用 `launchctl kickstart -k gui/$(id -u)/com.smas.smasfx`；数据源层验证用 headless Chrome CDP（`/Users/smas/code/smasfx/tools/mobile_shot.py` 的 `WS/Chrome/PORT`，自建 9224 端口 `--headless=new --remote-allow-origins=*`）。实测 usDJI 51,608(-1.41%) / usIXIC 24,509(-2.49%) / usINX 7,416(-1.92%) 均已刷新。
 - **盘中实时刷新（2026-11-18）**：仅收盘后 05:30 一次不够（plist 若当晚才 load 会错过；A 股 recommend 09:05/review 15:40 整份重写 JSON 会抹掉 usAt 与美股实时价）→ 改 `com.smas.dsr.usclose.plist` 为 **StartInterval 900（每 15min）+ RunAtLoad true**；`refresh_us_index.py` 加 `--session-only`（`in_us_session()` 判北京 21:00–06:00、周末跳过，白天静默不请求）并写独立快照 `data/us_index_live.json`（usAt + codes.{close,change_pct,prev_close,factors}）；smasfx `market_data()` **优先读 us_index_live.json** 覆盖美股三项的 close/chg 与 usDate/usAt，A 股任务抹不掉。dsr.py `task_usclose()` 传 `--session-only`。实测 usAt 02:40:11、三大指数实时价正确、与 A 股 recAt 分开显示。
 
+## 命名规范（2026-12-22，用户要求「命名全部规范」）
+- 页面、菜单、文档只用这 4 个名字，不再混用 arena/perp/short15m/rsi2 等英文代号：
+  **多策略竞技场**（`arena_engine.py`）/ **全天候双向盘**（`perp_sim.py`）/ **15分钟短线**（`short15m_paper.py`）/ **RSI2反转**（`rsi2_paper.py`）。
+- 策略代号固定：S1 日内择时 / S5 区间突破 / S2 趋势打分 / S6 均衡打分 / S4 反转打分 / **S3 双均线（影子，不上线）**。
+- 代码文件名、`state_*.json`、`data/binance_*.json` 不改名：改名会断开账本与页面读取；统一只发生在展示层（`binance.html` 标签/标题、`perp.html`、`index.html` 入口卡、本文件）。新增页面文案必须用上面的中文全名。
+
+## 每个策略都记账（2026-12-22，用户要求「不记账的策略也要记账」）
+- `arena_engine.stats_of()` 现在遍历 `STRATS + SHADOW_STRATS`：S3 权重 0、不占槽位、不参与开仓仲裁、绝不下单，但按 5% 份额（`size_weight`，1 槽、5x、半仓）在本地影子开平，写 `state.shadow_pos` / `state.shadow_trades`；`stats` 里带 `shadow: true`，收益率与其他策略同口径可横比。
+- 影子平仓写 `state.shadow_last_exit`，**不写** `state.last_exit`——否则影子平仓的 20 分钟冷却会误挡实盘开仓。
+- 被静默丢弃的开仓信号落 `state.skips`（`record_skip()`，同一策略/标的/原因 30 分钟内去重，最多 300 条）：名义低于 5U 门槛、槽位满、连亏熔断。`skips_info()` 输出 `total/byReason/recent` 给状态页「跳过记录」面板。
+- `binance.html` 的「策略排行」表含影子行与盈亏因子（PF），新增「影子持仓」「跳过记录」两个面板；影子盈亏不进主账户权益、不进总胜率。
+
 ## 币安竞技场（2026-11-10 起，替代日线池/短线池两套 bot）
 - 引擎：`binance-llm-bot/arena_engine.py`（`watchdog.py` 守护，替换 trader100/trader_short）。
 - 6 个策略共用 **同一 100U**、**同一批 23 只 TradFi 永续**，symbol 级仲裁
@@ -84,3 +96,41 @@
 - **修法**：①load_markets 改**退避重试 8 次**（5/10/20/40/80/120/120/120s，共 ~8min）才退出，退出日志明确「已退避约 8min，避免重启风暴」，重启频率从 1 次/分钟降到 1 次/8min；②加载后 `ex.timeout = BN_LOOP_TIMEOUT_MS`（默认 20000ms，exchangeInfo 才需 60s），decide 加**熔断**：连续 5 个标的取行情失败即 `break` 本轮（最坏 5×2×20s≈3min，不再 46min）；③open_position 准备阶段（set_leverage/cancel_sl/fetch_ticker/precision）包 try，失败只跳过该票不中断整轮；④`watchdog.py` 加**崩溃循环指数退避**（拉起后 90s(FastExit) 内又死 → backoff 60→120→…→900s 封顶，稳定运行 >90s 清零），任何子进程都不可能每分钟重启。
 - **测试**：`tests/test_arena_engine.py` 新增 `TestCircuitBreaker`（连续失败 5 个即熔断：fetch_ctx 只被调用 10 次而非 46；全成功则 23 标全处理）。币安 127 OK、根 174 OK。
 - 坑：单测里 mock `A.time` 会把 `time.time()` 也变成 MagicMock 导致 `< float` 报错，要 `mock.patch.object(A.time, 'sleep', ...)` 只 patch sleep。
+
+## 竞技场 S1 只做多 + 连亏熔断（2026-12-22 起 paper 实验一周）
+- 4 天复盘 -12.56U：S1 空头 9 笔 -10.24（全开在 20 日动量 -3.5%~-31% 的追跌位）；12 笔止损 -14.82，比 2% 目标多亏 4.07（paper 靠 15min 循环判止损，会跑过头）；12-20 18:09→12-22 05:09 连续 17 笔亏损 -11.25（占 90%），期间无刹车。
+- `arena_engine.py`：`S1_SHORT_OK`（env `ARENA_S1_SHORT`，默认 0）关闭 S1 空头腿，已有空单返回 None 按 S1 离场；`breaker_blocked()` 连续 3 笔（`ARENA_CB_N`）平仓亏损 → 停开仓 6h（`ARENA_CB_HOURS`），只拦开仓，止损/离场照常；状态 JSON 增 `breaker`，`binance.html` 策略表同步。
+- 熔断基准 `st['cb'].resume_ts`：首次启用取当时时刻（不追溯历史亏损），解除后从解除时刻重新计数；`trailing_losses()` 只数 `ts_out > resume_ts` 的连续亏损。
+- 实验结束看 `state_arena_paper.json` 里 12-22 16:43 之后的交易对照；恢复双向设 `ARENA_S1_SHORT=1` 后重启 `com.smas.dsr.bn-arena`。
+
+## 四策略回测 + perp 仓位数（2026-12-22）
+- 报告：`binance-llm-bot/backtest/FOUR_BOTS.md`。`perp_llm_backtest.py` 新增 `--sweep-pos`（仓位扫描）与 `--data-dir`（默认 `backtest/data`；实盘 30 标的用 `backtest/data_perp30/`，已入 `.gitignore`）。
+- **perp 6 仓全面更差**：30 标的全期（04-20~12-22）6 仓 -74.8%/MDD 87% vs 12 仓 -37.8%/MDD 60%；近 3 月 6 仓 -20.5% vs 12 仓 +17.8%。总名义恒 2.5×权益，改 6 仓只是单笔风险翻倍。唯一例外是 23 只美股 4 仓 +43%（仅靠 7–9 月单边）。
+- **perp 的病根是手续费**：12 仓全期零手续费 +22.4%、实际 -37.8%，4063 笔催出约 60pp 费用缺口。开仓阈值 1.5%→3%、离场 0.4%→1% 后：30 标的全期 12 仓 +18.2%、近 3 月 +56.3%（1314 笔，MDD 21%）。**要救 perp 先降换手，别动仓位数。**
+- 其他三个 bot 近 3 月（统一 09-18 空仓起跑）：short15m 5 仓 +20.3% / 6 仓 +33.8%（全期 5 仓 +17.3%，零手续费 +71.9% → 同样被费用吃掉一半）；rsi2 5 仓 +20.3%/103 笔，2 年美股代理 -3.0%（PF 0.99，无长期 edge）；arena B +6.2%/MDD 18.1%。
+- **arena 关 S1 空头与历史相反**：近 3 月空仓起跑组合 +6.2% vs -5.3%（S1 腿 +14.6% vs -4.6%），全期 +0.4% vs -12.1%。4 天 9 笔空头 -10.24U 是小样本，这条改动只当一周 A/B，不要据此下结论。arena 单策略全期只有 S6 打分器稳定正（+15.5%/MDD 9.3%/PF1.18）。
+- **口径坑（同日复核）**：arena/perp 的窗口收益对「起点」和「标的池」极敏感——带暖场持仓+日线收盘基准（MAIN3.md）得到 arena 3M +3.4~4.8%，空仓起跑得到 +6.2%，小时级重定基得到 +10.4%；perp 3M 在 23 只美股是 -1.7%、30 只实盘标的是 +11.3%。跨窗口比较必须写明「标的池 + 起点口径 + 结束日」，否则数字对不上不是数据错。
+- 坑：本机 `python3`（3.15.3）与 VPS `python3` 都没 numpy，arena/15m/rsi2 回测要用 `/opt/dsr-bot/venv/bin/python3`（VPS，走 `ssh root@209.97.163.182`，本身不跑任何 bot）；perp 回测纯标准库可本地跑。回测都不含资金费，paper 止损靠 15min 循环判定会跑过头。
+
+## 全天候双向盘接入实盘（2026-12-22 18:12）
+- 新执行层 `binance-llm-bot/perp_live.py`（LaunchAgent `com.smas.dsr.bn-perp-live`，日志 `perp_live.log`，状态 `state_perp_live.json`），**影子版 `perp_sim.py` / `com.smas.dsr.bn-perp` 已停用**——两者都写 `data/binance_perp.json`，不能同时跑。
+- 信号/仓位与影子盘同源（import `perp_sim`）：1h×12 动量 ±3% 开、±1% 离，8% 止损 / 12% 止盈 / 峰值回吐 50%，5x、risk 0.5、12 仓。实盘 43.46U → 单笔名义 9.05U、保证金 1.81U、满仓 21.7U。
+- 执行：市价单开平（单向持仓、不带 positionSide）→ 立刻挂服务器端 `reduceOnly STOP_MARKET`（`algo_tools`，`FAPI_URL=https://fapi.binance.com`，demo 没有中国/港股合约必须主网）；每轮先对账再决策；启动前置闸门 `perp_live.py --check`（只读）查单向持仓 / 非多资产 / key 无提现 / 名义 ≥5U / 保证金够。
+- 日亏刹车：当日权益回撤 ≥8%（`PERP_DAY_STOP`）只离场不开仓；平仓后同标的 60 分钟冷却（`PERP_COOLDOWN_MIN`）。
+- **坑（当天真踩到）**：ccxt `fetch_positions()` 的 `p['symbol']` 是 `NVDA/USDT:USDT`，本地账本键是合约 id `NVDAUSDT`。第一版对账拿 `symbol.split('/')[0]` 去比，判定「全部已平仓」→ 补记 8 笔假平仓又重复开仓，4 个标的名义翻倍（总名义 105U）。修法：用 `p['info']['symbol']` 作键，回归测试 `tests/test_perp_live.py`；发现后已 reduceOnly 减半回原仓位并重建账本。
+- 另一个坑：`STOP_MARKET` 的 `triggerPrice` 超过该合约价格精度会报 `-1111 Precision is over the maximum`，必须用 `ex.price_to_precision()`；数量用 `ex.amount_to_precision()`。
+- 盯盘：`tail -f perp_live.log` 看「开/平/挂止损/对账」；页面 `binance.html` 第 2 个标签与 `data/binance_perp.json` 的 `mode` 字段会显示「实盘 · 真实下单」。
+- **实盘记录（同日加）**：`perp_live.py` 每轮另写 `data/binance_perp_live.json`（完整流水 400 条、已实现/浮动、胜率/盈亏比/手续费、按日汇总、权益曲线、当前持仓含止损价）。页面 `perp_live.html`（桌面/手机各一屏，表格在窄屏内滚动）读这个文件；`binance.html` 的「全天候双向盘」标签顶部有「实盘记录 →」入口；`dsrbar_card.html` 币安 tab 在竞技场纸面持仓下方新增「实盘 · 全天候双向盘」区块（fetch 同一 JSON，10 秒刷新）。改这三处任一口径要一起改，顶栏卡改完重启 `DSR Bar.app`（本机未安装该 app 时只验证 HTML/JSON 可访问）。
+
+## 实盘前置闸门（2026-12-22）
+- `arena_engine.live_preflight(ex)`：**只读**（`fapiPrivateV2GetAccount` / `PositionSideDual` / `MultiAssetsMargin`），非 paper 模式在 `load_state()` 前执行，problems 非空直接 `return`，不下任何单。
+- 阻断项：①双向持仓 hedge mode（引擎不带 `positionSide`、平仓用 `reduceOnly`，会被 -4061 拒）②多资产保证金（按 USDT 单一保证金折算风险会失真）③可用保证金 < 满仓所需（`sum(strat_notional/LEV)*1.05`）。
+- 提醒项：key 带提现权限、key 未设 IP 白名单、账户有 23 标池外持仓（占保证金但不归引擎管）。
+- **坑（2026-12-22 纠正）**：`/fapi/v2/account` 的 `canWithdraw` 是**账户属性**（能否出金），不是 key 权限；key 权限必须看 `GET /sapi/v1/account/apiRestrictions` 的 `enableWithdrawals` / `ipRestrict`。曾据此误报「key 带提现权限」，实际该 key `enableWithdrawals=false`、`ipRestrict=true`。
+- 多资产保证金：只在 `assets[]` 里存在 `walletBalance>0` 的非 USDT 抵押物时才阻断；纯 USDT 时降级为提醒（单一保证金与多资产折算等价）。
+- 实测该账户（2026-12-22 收尾）：wallet 43.46U / available 43.46U；hedgeMode=false、multiAssetsMargin=false、keyWithdrawals=false、ipRestrict=true；仅剩 `ARENA_START=100` 与权益不符一项。
+- `ARENA_START` 不要在 paper 期间改：paper 账本 `state_arena_paper.json` 的 `start` 也是 100，改了会把收益率算乱；等切实盘时和 `ARENA_MODE=live` 一起改。
+- 切实盘顺序：平掉全部仓位（改持仓模式的前提）→ 账户改「单向」+ 关多资产 → key 关提现 → `ARENA_START` 设为实际权益 → `ARENA_MODE=live` + `ARENA_DRY=0` → 重启，闸门应打印「前置检查」并通过。
+- `binance-llm-bot/live_check.py`：独立只读自检（`python3 live_check.py`，退出码 0=通过），构建带 key 的 exchange 跑同一个 `live_preflight`，不需要动 `ARENA_MODE`。
+- 权益一致性：`equityRatio = ARENA_START / totalWalletBalance`，>1.15 阻断（仓位按虚高本金放大）、<0.5 提醒（资金利用率低）。
+- 满仓名义口径（易算错）：`sum(START*weight/max_pos*LEV*risk)` = START×1.25，即 100U 本金满仓 125U 名义、保证金 25U；不是 437U。

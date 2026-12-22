@@ -67,6 +67,14 @@ MIN_NOTIONAL = float(os.environ.get('MIN_NOTIONAL', '5'))
 # 同一标的平仓后的冷却时间（分钟）：防止「止损→立刻重开→再止损」的连环亏
 COOLDOWN_MIN = float(os.environ.get('ARENA_COOLDOWN_MIN', '20'))
 
+# 2026-12-22 复盘实验（先跑一周 paper）：
+# ① S1 空头腿关闭——4 天里 9 笔空单全开在 20 日动量 -3.5%~-31% 的追跌位，合计 -10.24U；
+# ② 账户级连亏熔断——12-20 18:09→12-22 05:09 连续 17 笔亏损 -11.25U（占全部亏损 90%），
+#    期间没有任何刹车。连续 N 笔平仓亏损即停开仓 H 小时，已有仓位照常止损/离场。
+S1_SHORT_OK = os.environ.get('ARENA_S1_SHORT', '0').lower() in ('1', 'true', 'on', 'yes')
+CB_LOSS_N = int(os.environ.get('ARENA_CB_N', '3'))
+CB_PAUSE_H = float(os.environ.get('ARENA_CB_HOURS', '6'))
+
 # 23 只（剔除了 1h 数据异常的 KORU 跳变 1840%、XYZ 跳变 153%）
 SYMBOLS = ['AMZN', 'COIN', 'CRCL', 'EWJ', 'GOOGL', 'HOOD', 'INTC', 'META', 'MSTR',
            'MU', 'NVDA', 'PAYP', 'PLTR', 'QQQ', 'SAMSUNG', 'SKHYNIX', 'SOXL',
@@ -94,12 +102,20 @@ def sma(closes, w):
 # 全部与 backtest/arena.py 的 sim_* 一一对应，改一边必须同步另一边。
 
 def sig_hybrid(ctx, holding):
-    """S1 日线 20 根 ±2% 定方向 + 1h 12 根 ±1% 且过 SMA200。"""
-    daily = isig.daily_dir(ctx['d'], short_ok=True)
+    """S1 日线 20 根 ±2% 定方向 + 1h 12 根 ±1% 且过 SMA200。
+
+    默认只做多（ARENA_S1_SHORT=1 恢复双向）：信号本质是 20 日动量追势，
+    跌了 20~30% 才转空，正好空在反弹起点（2026-12-18~22 实测 9 笔空单亏 -10.24U）。
+    关闭时已有空单也返回 None，让它们按信号离场。
+    """
+    daily = isig.daily_dir(ctx['d'], short_ok=S1_SHORT_OK)
     ex = isig.exec_signal(ctx['c'])
     if daily.get('dir') is None and holding is None:
         return None
-    return isig.target(daily, ex, holding_side=holding)
+    tgt = isig.target(daily, ex, holding_side=holding)
+    if tgt == 'short' and not S1_SHORT_OK:
+        return None
+    return tgt
 
 
 def sig_daily_trend(ctx, holding):
@@ -195,8 +211,9 @@ _sig_s2, _sl_s2 = dscore.make_score_signal('S2')
 _sig_s6, _sl_s6 = dscore.make_score_signal('S6')
 _sig_s4, _sl_s4 = dscore.make_score_signal('S4')
 STRATS = [
-    dict(id='S1', name='日内双向', weight=0.60, max_pos=6, sl=0.02, risk=1.0, fn=sig_hybrid,
-         note='日线定方向 + 1h 择时，多空双向'),
+    dict(id='S1', name='日内择时', weight=0.60, max_pos=6, sl=0.02, risk=1.0, fn=sig_hybrid,
+         note='日线定方向 + 1h 择时，多空双向' if S1_SHORT_OK
+              else '日线定方向 + 1h 择时，只做多（空头腿关闭）'),
     dict(id='S5', name='区间突破', weight=0.20, max_pos=2, sl=0.025, risk=0.5, fn=sig_breakout,
          note='破前 24 根高/低追单，半仓'),
     dict(id='S2', name='趋势打分', weight=0.08, max_pos=2, sl=_sl_s2, risk=1.0, fn=_sig_s2,
@@ -207,6 +224,17 @@ STRATS = [
          note='统一打分·反转权重(0,0,0,0,3)，半仓双向'),
 ]
 STRAT_BY_ID = {s['id']: s for s in STRATS}
+
+# 同一 23 标的池、同一 2026-06-20~12-18 半年窗口的历史对照。
+# 这些字段只用于状态页展示，不参与当前开平仓决策。
+BACKTEST_STATS = {
+    'S1': {'window': '半年', 'return_pct': 0.4, 'mdd_pct': 13.8, 'sharpe': 0.16},
+    'S5': {'window': '半年', 'return_pct': -17.1, 'mdd_pct': 26.0, 'sharpe': -0.42},
+    'S2': {'window': '半年', 'return_pct': -30.8, 'mdd_pct': 41.3, 'sharpe': -0.70},
+    'S6': {'window': '半年', 'return_pct': 16.3, 'mdd_pct': 8.2, 'sharpe': 1.17},
+    'S4': {'window': '半年', 'return_pct': -11.4, 'mdd_pct': 28.7, 'sharpe': -0.37},
+    'S3': {'window': '半年', 'return_pct': -25.3, 'mdd_pct': 42.3, 'sharpe': None},
+}
 
 
 def strat_notional(st, strat):
@@ -299,6 +327,24 @@ def note(st, msg):
     del st['log'][:-200]
 
 
+def record_skip(st, sid, name, reason):
+    """记一条「本可以开仓但没开」的事件。
+
+    2026-12-22：之前被门槛/槽位/冷却挡掉的信号完全不落账，看统计时会误以为
+    某策略「没有信号」，实际是信号被静默丢弃。现在统一记到 st['skips']，
+    同一 (策略, 标的, 原因) 30 分钟内只记一次，避免 15min 循环刷屏。
+    """
+    now = time.time()
+    sk = st.setdefault('skips', [])
+    key = '%s|%s|%s' % (sid, name, reason)
+    last = st.setdefault('skip_seen', {}).get(key, 0)
+    if now - float(last) < 1800:
+        return
+    st['skip_seen'][key] = now
+    sk.append({'ts': int(now), 'strategy': sid, 'name': name, 'reason': reason})
+    del sk[:-300]
+
+
 def pos_count(st, sid):
     return sum(1 for p in st['real_pos'].values() if p.get('strategy') == sid)
 
@@ -307,6 +353,66 @@ def in_cooldown(st, sym, now=None):
     """刚平过仓的标的一段时间内不再开仓（避免止损后立刻重开、再止损）。"""
     t = (st.get('last_exit') or {}).get(sym) or 0
     return (now or time.time()) - float(t) < COOLDOWN_MIN * 60
+
+
+# ------------------------------------------------ 账户级连亏熔断（2026-12-22）
+# 只拦开仓，不拦平仓：熔断期间止损、策略离场、同族收敛照常执行。
+# 计数口径 = 连续「已平仓且 pnl<=0」的笔数，win 即清零；熔断解除后从解除时刻重新计数。
+def trailing_losses(st):
+    """自上次熔断解除以来的连续亏损笔数。"""
+    reset = float((st.get('cb') or {}).get('resume_ts') or 0)
+    n = 0
+    for t in reversed(st.get('trades') or []):
+        if float(t.get('ts_out') or 0) <= reset:
+            break
+        if float(t.get('pnl_usd') or 0) > 0:
+            break
+        n += 1
+    return n
+
+
+def breaker_blocked(st, now=None):
+    """返回 (是否停开仓, 原因)。首次启用时以当前时刻为基准，不追溯历史亏损。"""
+    now = now or time.time()
+    cb = st.setdefault('cb', {})
+    if not cb.get('resume_ts'):
+        cb['resume_ts'] = now
+    until = float(cb.get('halt_until') or 0)
+    if until and now < until:
+        return True, '连亏熔断中，至 %s' % datetime.fromtimestamp(until).strftime('%m-%d %H:%M')
+    if until:
+        cb['resume_ts'] = until
+        cb.pop('halt_until', None)
+        note(st, '连亏熔断解除，恢复开仓')
+    n = trailing_losses(st)
+    cb['streak'] = n
+    if n >= CB_LOSS_N:
+        cb['halt_until'] = now + CB_PAUSE_H * 3600
+        note(st, '连亏 %d 笔 → 停开仓 %.0fh（已有仓位照常止损/离场）' % (n, CB_PAUSE_H))
+        return True, '连亏 %d 笔，停开仓 %.0fh' % (n, CB_PAUSE_H)
+    return False, ''
+
+
+def breaker_info(st, now=None):
+    """状态页展示用（只读）。"""
+    now = now or time.time()
+    until = float((st.get('cb') or {}).get('halt_until') or 0)
+    return {'streak': trailing_losses(st), 'lossN': CB_LOSS_N, 'pauseH': CB_PAUSE_H,
+            'halted': until > now,
+            'haltUntil': datetime.fromtimestamp(until).strftime('%Y-%m-%d %H:%M') if until > now else None}
+
+
+def skips_info(st):
+    """被静默丢弃的开仓信号汇总：按策略/原因计数 + 最近 8 条明细。"""
+    sk = st.get('skips') or []
+    by = {}
+    for s in sk:
+        k = '%s·%s' % (s.get('strategy'), s.get('reason'))
+        by[k] = by.get(k, 0) + 1
+    top = sorted(by.items(), key=lambda kv: kv[1], reverse=True)[:6]
+    return {'total': len(sk), 'byReason': [{'key': k, 'n': n} for k, n in top],
+            'recent': [dict(s, when=datetime.fromtimestamp(s['ts']).strftime('%m-%d %H:%M'))
+                       for s in sk[-8:][::-1]]}
 
 
 # ------------------------------------------------ 同族对冲互斥（2026-11-16）
@@ -359,23 +465,31 @@ def converge_families(ex, st, dry=None):
 def stats_of(st):
     """按策略聚合：笔数 / 胜率 / 累计盈亏 / 平均盈亏。"""
     out = {}
-    for s in STRATS:
-        ts = [t for t in st['trades'] if t.get('strategy') == s['id']]
+    for s in STRATS + SHADOW_STRATS:
+        shadow = bool(s.get('shadow'))
+        book = st.get('shadow_trades', []) if shadow else st['trades']
+        ts = [t for t in book if t.get('strategy') == s['id']]
         wins = [t for t in ts if t.get('pnl_usd', 0) > 0]
         pnl = sum(t.get('pnl_usd', 0) for t in ts)
         gw = sum(t['pnl_usd'] for t in wins)
         gl = -sum(t['pnl_usd'] for t in ts if t.get('pnl_usd', 0) <= 0)
+        # 收益率分母用「分到该策略的资金份额」：影子策略按 size_weight（5%）折算
+        share = s.get('size_weight', s['weight']) if shadow else s['weight']
+        n_open = shadow_pos_count(st, s['id']) if shadow else pos_count(st, s['id'])
         out[s['id']] = {
             'name': s['name'], 'weight': s['weight'], 'trades': len(ts),
+            'size_weight': share,
             'wins': len(wins),
             'win_rate': round(len(wins) / len(ts) * 100, 1) if ts else None,
             'pnl_usd': round(pnl, 2),
-            'pnl_pct': round(pnl / (START_EQUITY * s['weight']) * 100, 2) if s['weight'] else 0,
+            'pnl_pct': round(pnl / (START_EQUITY * share) * 100, 2) if share else 0,
             'avg_win': round(gw / len(wins), 2) if wins else 0,
             'avg_loss': round(-gl / max(1, len(ts) - len(wins)), 2) if ts else 0,
             'pf': round(gw / gl, 2) if gl > 0 else None,
-            'open': pos_count(st, s['id']), 'max_pos': s['max_pos'],
-            'notional': round(strat_notional(st, s), 1),
+            'open': n_open, 'max_pos': s['max_pos'],
+            'notional': round(shadow_notional(st, s) if shadow else strat_notional(st, s), 1),
+            'backtest': BACKTEST_STATS.get(s['id']),
+            'shadow': shadow,
         }
     return out
 
@@ -386,6 +500,7 @@ def open_position(ex, st, name, side, strat, dry=None):
     sym = sym_of(name)
     notional = strat_notional(st, strat)
     if notional < MIN_NOTIONAL:
+        record_skip(st, strat['id'], name, '名义 %.1fU < 门槛 %.0fU' % (notional, MIN_NOTIONAL))
         note(st, '%s 名义 %.1fU 低于门槛 %.0fU，跳过' % (name, notional, MIN_NOTIONAL))
         return 0.0
     # 只在完全空仓时开：绝不与已有仓位反向叠加
@@ -597,6 +712,12 @@ def decide(ex, st, dry=DRY, echo_progress=True):
             close_position(ex, st, name, why='%s 离场' % sid, dry=dry)
 
     # 2) 空仓：按优先级仲裁，每只票只归一个策略
+    blocked, why = breaker_blocked(st)
+    if blocked:
+        record_skip(st, '全部策略', '—', '连亏熔断：%s' % why)
+        log.info('连亏熔断：本轮停开仓（%s），已有仓位照常离场', why)
+        save_state(st)
+        return 0
     opened = 0
     for name in ctxs:
         if sym_of(name) in st['real_pos']:
@@ -607,14 +728,16 @@ def decide(ex, st, dry=DRY, echo_progress=True):
         if in_cooldown(st, sym_of(name)):
             continue
         for strat in STRATS:
-            if pos_count(st, strat['id']) >= strat['max_pos']:
-                continue
             try:
                 side = strat['fn'](ctx, None)
             except Exception as e:
                 log.error('%s 策略 %s 开仓信号异常: %s', name, strat['id'], str(e)[:120])
                 continue
             if not side:
+                continue
+            if pos_count(st, strat['id']) >= strat['max_pos']:
+                record_skip(st, strat['id'], name, '%s 槽位满 %d/%d'
+                            % (side, pos_count(st, strat['id']), strat['max_pos']))
                 continue
             try:
                 placed = open_position(ex, st, name, side, strat, dry=dry)
@@ -626,6 +749,8 @@ def decide(ex, st, dry=DRY, echo_progress=True):
             if placed:
                 opened += 1
             break
+    # 影子账本（S3 等不上线策略）：只写本地账，不下单
+    shadow_decide(st, ctxs, {n: ctxs[n]['price'] for n in ctxs})
     save_state(st)
     return opened
 
@@ -635,6 +760,7 @@ def paper_open(st, name, side, strat, px):
     sym = sym_of(name)
     notional = strat_notional(st, strat)
     if notional < MIN_NOTIONAL:
+        record_skip(st, strat['id'], name, '名义 %.1fU < 门槛 %.0fU' % (notional, MIN_NOTIONAL))
         note(st, '%s 名义 %.1fU 低于门槛 %.0fU，跳过' % (name, notional, MIN_NOTIONAL))
         return 0.0
     qty = round(notional / px, 8)
@@ -674,6 +800,115 @@ def paper_close(st, name, px, why='信号离场'):
     note(st, '模拟平%s %s %s @%.2f 盈亏 %+.2fU (%+.2f%%) ｜%s'
          % (side, sid, name, px, pnl, ret_pct, why))
     return qty
+
+
+# ------------------------------------------------- 影子账本：不上线的策略也记账
+# 2026-12-22 用户要求「不记账的策略也要记账」。S3 双均线权重 0、不参与开仓仲裁，
+# 但给它一本独立影子账：每轮按自己的信号在本地虚拟开平，只写 state，绝不下单、
+# 不占槽位、不影响主账户权益。仓位口径与 S4 相同（5% 份额、1 槽、5x、半仓），
+# 收益率可直接与其他策略横比。
+SHADOW_STRATS = [
+    dict(id='S3', name='双均线', weight=0.0, size_weight=0.05, max_pos=1, sl=0.025,
+         risk=0.5, fn=sig_trend_ma, shadow=True),
+]
+SHADOW_BY_ID = {s['id']: s for s in SHADOW_STRATS}
+
+
+def shadow_notional(st, strat):
+    """影子仓名义：按「若给它 5% 份额」折算，便于和其他策略比收益率。"""
+    w = strat.get('size_weight') or 0.05
+    return START_EQUITY * w / max(1, strat['max_pos']) * LEV * strat['risk']
+
+
+def shadow_pos_count(st, sid):
+    return sum(1 for p in st.get('shadow_pos', {}).values() if p.get('strategy') == sid)
+
+
+def shadow_open(st, name, side, strat, px):
+    sym = sym_of(name)
+    if not px:
+        return 0.0
+    notional = shadow_notional(st, strat)
+    qty = round(notional / px, 8)
+    if not qty:
+        return 0.0
+    st.setdefault('shadow_pos', {})[sym] = {
+        'strategy': strat['id'], 'side': side, 'amt': qty, 'entry': round(px, 6),
+        'ts': time.time(), 'notional': round(notional, 2), 'name': name,
+        'sl_pct': strat['sl'], 'shadow': True}
+    return qty
+
+
+def shadow_close(st, name, px, why='影子离场'):
+    sym = sym_of(name)
+    pos = st.setdefault('shadow_pos', {}).pop(sym, None)
+    if not pos:
+        return 0.0
+    side = pos.get('side') or 'long'
+    entry = float(pos.get('entry') or px)
+    qty = float(pos.get('amt') or 0)
+    sign = 1 if side == 'long' else -1
+    gross = (px - entry) * qty * sign
+    fee = (entry + px) * qty * FEE
+    pnl = gross - fee
+    ts = st.setdefault('shadow_trades', [])
+    ts.append({'strategy': pos['strategy'], 'name': name, 'side': side, 'shadow': True,
+               'entry': round(entry, 6), 'exit': round(px, 6), 'amt': round(qty, 8),
+               'pnl_usd': round(pnl, 4),
+               'pnl_pct': round((px / entry - 1) * 100 * sign, 2) if entry else 0.0,
+               'ts_in': int(pos.get('ts') or 0), 'ts_out': int(time.time()), 'why': why})
+    del ts[:-500]
+    # 影子自己的冷却（不写 last_exit，免得影子平仓把实盘开仓也挡住）
+    st.setdefault('shadow_last_exit', {})[sym] = time.time()
+    return qty
+
+
+def shadow_decide(st, ctxs, px_map):
+    """影子策略每轮：先止损/信号离场，再按信号开仓。只写本地账，不下单。"""
+    if not SHADOW_STRATS:
+        return 0
+    st.setdefault('shadow_pos', {})
+    for name in list(ctxs.keys()):
+        pos = st['shadow_pos'].get(sym_of(name))
+        if not pos:
+            continue
+        strat = SHADOW_BY_ID.get(pos.get('strategy')) or SHADOW_STRATS[0]
+        side = pos.get('side') or 'long'
+        px = float((px_map or {}).get(name) or ctxs[name]['price'])
+        entry = float(pos.get('entry') or 0)
+        slp = float(pos.get('sl_pct') or strat['sl'])
+        hit = px <= entry * (1 - slp) if side == 'long' else px >= entry * (1 + slp)
+        if hit:
+            shadow_close(st, name, px, why='止损 %.1f%%' % (slp * 100))
+            continue
+        ctx = dict(ctxs[name])
+        ctx['entry'] = entry
+        try:
+            keep = strat['fn'](ctx, side)
+        except Exception:
+            continue
+        if keep != side:
+            shadow_close(st, name, px, why='%s 离场' % strat['id'])
+    opened = 0
+    for name, ctx in ctxs.items():
+        sym = sym_of(name)
+        if sym in st['shadow_pos']:
+            continue
+        if time.time() - float((st.get('shadow_last_exit') or {}).get(sym) or 0) < COOLDOWN_MIN * 60:
+            continue
+        for strat in SHADOW_STRATS:
+            if shadow_pos_count(st, strat['id']) >= strat['max_pos']:
+                continue
+            try:
+                side = strat['fn'](ctx, None)
+            except Exception:
+                continue
+            if not side:
+                continue
+            if shadow_open(st, name, side, strat, float((px_map or {}).get(name) or ctx['price'])):
+                opened += 1
+            break
+    return opened
 
 
 def paper_decide(ex, st, echo_progress=True):
@@ -742,6 +977,12 @@ def paper_decide(ex, st, echo_progress=True):
             paper_close(st, name, px, why='%s 离场' % pos.get('strategy'))
 
     # 2) 开仓：空仓标的按优先级仲裁（S1>S5>S2>S6>S4），每标的最多一个策略
+    blocked, why = breaker_blocked(st)
+    if blocked:
+        record_skip(st, '全部策略', '—', '连亏熔断：%s' % why)
+        log.info('连亏熔断：本轮停开仓（%s），已有仓位照常离场', why)
+        save_state(st)
+        return 0
     opened = 0
     for name, ctx in ctxs.items():
         sym = sym_of(name)
@@ -752,14 +993,16 @@ def paper_decide(ex, st, echo_progress=True):
         if in_cooldown(st, sym):
             continue
         for strat in STRATS:
-            if pos_count(st, strat['id']) >= strat['max_pos']:
-                continue
             try:
                 side = strat['fn'](ctx, None)
             except Exception as e:
                 log.error('%s 策略 %s 开仓信号异常: %s', name, strat['id'], str(e)[:120])
                 continue
             if not side:
+                continue
+            if pos_count(st, strat['id']) >= strat['max_pos']:
+                record_skip(st, strat['id'], name, '%s 槽位满 %d/%d'
+                            % (side, pos_count(st, strat['id']), strat['max_pos']))
                 continue
             try:
                 fill_px = float(px_map.get(name) or ctx['price'])
@@ -768,6 +1011,7 @@ def paper_decide(ex, st, echo_progress=True):
             except Exception as e:
                 log.warning('%s PAPER 开仓异常(%s)，跳过该票', name, str(e)[:100])
             break
+    shadow_decide(st, ctxs, px_map)
     save_state(st)
     return opened
 
@@ -834,8 +1078,8 @@ def write_status(ex, st):
     holds = [p['holdHours'] for p in pos_list]
     changes = [p['dayChange'] for p in pos_list if p['dayChange'] is not None]
     slots = sum(int(s['max_pos']) for s in STRATS)
-    n_trades = sum(int(v.get('trades') or 0) for v in stats.values())
-    n_wins = sum(int(v.get('wins') or 0) for v in stats.values())
+    n_trades = sum(int(v.get('trades') or 0) for v in stats.values() if not v.get('shadow'))
+    n_wins = sum(int(v.get('wins') or 0) for v in stats.values() if not v.get('shadow'))
     # 当日基线：上线首日以 100U 本金为基线；跨自然日则用首次巡检时的权益锚定，
     # 这样「当日收益」只反映当日发生的变化（含当日平仓与当日浮动）。
     today = datetime.now().strftime('%Y-%m-%d')
@@ -865,8 +1109,12 @@ def write_status(ex, st):
         'winRate': round(n_wins / n_trades * 100, 1) if n_trades else None,
         'stats': stats, 'ranked': ranked,
         'positions': pos_list,
+        'breaker': breaker_info(st),
         'trades': len(st['trades']),
         'tradeList': st['trades'][-30:][::-1],
+        'shadowTrades': len(st.get('shadow_trades', [])),
+        'shadowPositions': [dict(v, symbol=k) for k, v in (st.get('shadow_pos') or {}).items()],
+        'skips': skips_info(st),
         'log': st['log'][-30:],
     }
     try:
@@ -877,6 +1125,101 @@ def write_status(ex, st):
     except Exception as e:
         log.warning('写状态 JSON 失败: %s', e)
     return payload
+
+
+# ------------------------------------------------ 实盘前置闸门（只读，不下单）
+# 2026-12-22：key 能通、IP 白名单也放行，不代表账户配置能跑这套引擎。
+# 配置和假设不符时开仓必然失败（或风控失真），宁可拒绝启动也不带病下单。
+def live_preflight(ex):
+    """返回 (problems, warnings, snap)。problems 非空 = 禁止进入交易循环。
+
+    只读：账户、持仓模式、保证金模式三个查询接口，不碰任何下单/撤单。
+    """
+    problems, warns, snap = [], [], {}
+    try:
+        acct = ex.fapiPrivateV2GetAccount()
+    except Exception as e:
+        return ['读账户失败（IP 白名单 / key 权限 / 代理）：%s' % str(e)[:140]], warns, snap
+    avail = float(acct.get('availableBalance') or 0)
+    snap.update(availableBalance=round(avail, 2),
+                totalWalletBalance=round(float(acct.get('totalWalletBalance') or 0), 2),
+                unrealized=round(float(acct.get('totalUnrealizedProfit') or 0), 2))
+
+    try:
+        dual = bool(ex.fapiPrivateGetPositionSideDual().get('dualSidePosition'))
+        snap['hedgeMode'] = dual
+    except Exception as e:
+        problems.append('读持仓模式失败：%s' % str(e)[:100])
+        dual = False
+    if dual:
+        problems.append('账户是双向持仓(hedge mode)：引擎按单向持仓下单（不带 positionSide、'
+                        '平仓用 reduceOnly），双向模式下会被 -4061 拒绝。'
+                        '需先平掉全部仓位，再把持仓模式改成「单向」')
+
+    try:
+        multi = bool(ex.fapiPrivateGetMultiAssetsMargin().get('multiAssetsMargin'))
+        snap['multiAssetsMargin'] = multi
+    except Exception as e:
+        problems.append('读保证金模式失败：%s' % str(e)[:100])
+        multi = False
+    # 多资产只在「真持有非 USDT 抵押物」时才影响保证金折算；纯 USDT 时按单一保证金算等价
+    others = ['%s=%s' % (a.get('asset'), a.get('walletBalance'))
+              for a in (acct.get('assets') or [])
+              if a.get('asset') != 'USDT' and float(a.get('walletBalance') or 0) > 0]
+    if multi and others:
+        problems.append('多资产保证金已开且持有非 USDT 抵押物（%s）：引擎按 USDT 单一保证金折算'
+                        '名义与强平，会失真。需关掉多资产模式或把其它资产换回 USDT'
+                        % ', '.join(others))
+    elif multi:
+        warns.append('多资产保证金已开（钱包里只有 USDT，当前影响有限）；'
+                     '以后若入金 BNB/BFUSD 等抵押物，保证金算法会变，建议顺手关掉')
+
+    # key 权限看 apiRestrictions.enableWithdrawals；/fapi/v2/account 的 canWithdraw 是账户属性，不是 key 权限
+    try:
+        r = ex.sapiGetAccountApiRestrictions()
+        snap['keyWithdrawals'] = bool(r.get('enableWithdrawals'))
+        snap['keyIpRestrict'] = bool(r.get('ipRestrict'))
+        if r.get('enableWithdrawals'):
+            warns.append('API key 开了提现权限：机器人 key 应关闭提现，只保留合约交易')
+        if r.get('ipRestrict') is False:
+            warns.append('API key 未设 IP 白名单：建议绑定固定出口 IP')
+    except Exception as e:
+        warns.append('读 key 权限失败（不影响交易）：%s' % str(e)[:80])
+
+    ours = {sym_of(n) for n in SYMBOLS}
+    foreign = ['%s %s' % (p.get('symbol'), p.get('positionAmt'))
+               for p in (acct.get('positions') or [])
+               if abs(float(p.get('positionAmt') or 0)) > 0 and p.get('symbol') not in ours]
+    if foreign:
+        snap['foreignPositions'] = foreign
+        warns.append('账户有池外持仓（引擎不管理但占用保证金）：%s' % ', '.join(foreign))
+
+    need = sum(strat_notional({}, s) / LEV for s in STRATS) * 1.05
+    snap['marginNeeded'] = round(need, 2)
+    if avail < need:
+        wallet = float(snap['totalWalletBalance'])
+        ratio = need / START_EQUITY          # 满仓保证金 / 起始权益
+        if wallet * ratio <= avail:
+            hint = '把 ARENA_START 改成实际权益 %.0fU（现在按 %.0fU 算，仓位放大了 %.1f 倍）' % (
+                wallet, START_EQUITY, START_EQUITY / max(wallet, 1))
+        else:
+            hint = '可用保证金 %.2fU 连按实际权益 %.0fU 也不够（需 %.2fU），先减仓或入金' % (
+                avail, wallet, wallet * ratio)
+        problems.append('可用保证金 %.2fU < 满仓所需 %.2fU（ARENA_START=%.0fU / %gx）：%s'
+                        % (avail, need, START_EQUITY, LEV, hint))
+
+    equity = float(snap['totalWalletBalance'])
+    if equity > 0:
+        ratio = START_EQUITY / equity
+        snap['equityRatio'] = round(ratio, 2)
+        if ratio > 1.15:
+            problems.append('ARENA_START=%.0fU 与实际权益 %.2fU 不符（放大 %.1f 倍）：'
+                            '单笔名义按 %.0fU 算，真实风险是账户的 %.1f 倍。把 ARENA_START 设为 %.0fU'
+                            % (START_EQUITY, equity, ratio, START_EQUITY, ratio, equity))
+        elif ratio < 0.5:
+            warns.append('ARENA_START=%.0fU 远小于实际权益 %.2fU（只用 %.0f%%），资金利用率偏低'
+                         % (START_EQUITY, equity, ratio * 100))
+    return problems, warns, snap
 
 
 def main():
@@ -899,6 +1242,17 @@ def main():
     # 配合 decide 的熔断，一轮最坏 ≈ 5 标 × 2 次 × 20s ≈ 3min，不会再拖到几十分钟。
     ex.timeout = int(os.environ.get('BN_LOOP_TIMEOUT_MS', '20000'))
     algo_tools.set_symbol_map(ex.markets)
+    # 真单模式（非 paper）先过只读闸门：账户配置与引擎假设不符就拒绝启动
+    if not PAPER:
+        probs, warns, snap = live_preflight(ex)
+        log.info('前置检查: %s', json.dumps(snap, ensure_ascii=False))
+        for _w in warns:
+            log.warning('前置提醒: %s', _w)
+        if probs:
+            for _p in probs:
+                log.error('前置不通过: %s', _p)
+            log.error('拒绝进入交易循环（未下任何单）；修完账户配置后重启')
+            return
     st = load_state()
     mode = sys.argv[1] if len(sys.argv) > 1 else 'loop'
     if PAPER:

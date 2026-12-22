@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>实盘记录 · 全天候双向盘</title>
+<style>
+  .lwrap{max-width:1120px;margin:0 auto;padding:14px 12px 28px}
+  .lhead{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:12px}
+  .lhead h1{font-size:17px;margin:0}
+  .lmeta{margin-left:auto;font-size:11px;color:var(--dim)}
+  .bdg{display:inline-block;font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:6px;
+    border:1px solid var(--line);background:var(--surface);color:var(--dim)}
+  .bdg.live{background:#fdecec;border-color:#f5c2c2;color:#b42318}
+  .lgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:10px;margin-bottom:12px}
+  .lcard{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:11px 13px;box-shadow:var(--shadow)}
+  .lcard .l{font-size:11px;color:var(--dim);margin-bottom:5px}
+  .lcard .v{font-size:19px;font-weight:700;font-variant-numeric:tabular-nums}
+  .lcard .v small{font-size:11px;font-weight:500;color:var(--dim);margin-left:2px}
+  .lcard .s{font-size:11px;color:var(--dim);margin-top:3px}
+  .up{color:#b42318}.down{color:#067647}
+  .lpanel{background:var(--surface);border:1px solid var(--line);border-radius:14px;margin-bottom:12px;overflow:hidden}
+  .lpanel-h{display:flex;align-items:center;gap:8px;padding:10px 13px;border-bottom:1px solid var(--line);font-size:13px;font-weight:600}
+  .lpanel-h .n{margin-left:auto;font-weight:400;font-size:11px;color:var(--dim)}
+  .lpanel-b{padding:0 13px 12px;overflow-x:auto;-webkit-overflow-scrolling:touch}
+  table.lt{width:100%;border-collapse:collapse;font-size:12px}
+  table.lt{min-width:600px}
+  table.lt th{font-weight:500;color:var(--dim);text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);white-space:nowrap}
+  table.lt td{padding:7px 6px;border-bottom:1px solid color-mix(in srgb,var(--line) 55%,transparent);font-variant-numeric:tabular-nums}
+  table.lt tr:last-child td{border-bottom:0}
+  .r{text-align:right}
+  .empty{padding:14px 2px;color:var(--dim);font-size:12px}
+  .tag{display:inline-block;font-size:10px;font-weight:600;padding:1px 6px;border-radius:5px}
+  .tag.l{background:#eef2ff;color:#3b4ea8}
+  .tag.s{background:#fff1f0;color:#b42318}
+  .curve{width:100%;height:120px;display:block}
+  .mut{color:var(--dim)}
+  @media(max-width:719px){
+    .lwrap{padding:10px 10px 74px}
+    .lgrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+    table.lt th,table.lt td{padding:6px 4px;font-size:11px}
+    table.lt{min-width:560px}
+    .lcard .v{font-size:16px}
+  }
+</style>
+<link rel="stylesheet" href="assets/css/smasfx.css?v=2">
+<script src="assets/js/smasfx-nav.js?v=3"></script>
+</head>
+<body data-dsr-title="实盘记录" data-dsr-sub="全天候双向盘 · 真实下单 · 币安主网" data-dsr-active="binance">
+<div class="lwrap">
+  <div class="lhead">
+    <h1>实盘记录 · 全天候双向盘</h1>
+    <span class="bdg live" id="mode">实盘</span>
+    <a class="bdg" href="perp.html" style="text-decoration:none">← 行情面板</a>
+    <div class="lmeta" id="meta">加载中…</div>
+  </div>
+
+  <div class="lgrid" id="kpi"></div>
+
+  <div class="lpanel">
+    <div class="lpanel-h">权益曲线 <span class="n" id="curve-n"></span></div>
+    <div class="lpanel-b"><svg class="curve" id="curve" viewBox="0 0 600 120" preserveAspectRatio="none"></svg></div>
+  </div>
+
+  <div class="lpanel">
+    <div class="lpanel-h">当前实盘持仓 <span class="n" id="pos-n"></span></div>
+    <div class="lpanel-b"><table class="lt"><thead><tr>
+      <th>标的</th><th>方向</th><th class="r">入场</th><th class="r">现价</th><th class="r">名义</th>
+      <th class="r">保证金</th><th class="r">浮盈亏</th><th class="r">止损</th><th>开仓时间</th>
+    </tr></thead><tbody id="pos"></tbody></table></div>
+  </div>
+
+  <div class="lpanel">
+    <div class="lpanel-h">按日汇总 <span class="n" id="day-n"></span></div>
+    <div class="lpanel-b"><table class="lt"><thead><tr>
+      <th>日期</th><th class="r">平仓笔数</th><th class="r">胜</th><th class="r">胜率</th><th class="r">已实现盈亏</th>
+    </tr></thead><tbody id="day"></tbody></table></div>
+  </div>
+
+  <div class="lpanel">
+    <div class="lpanel-h">成交流水 <span class="n" id="tr-n"></span></div>
+    <div class="lpanel-b"><table class="lt"><thead><tr>
+      <th>时间</th><th>标的</th><th>动作</th><th class="r">价格</th><th class="r">名义</th>
+      <th class="r">盈亏</th><th>原因</th>
+    </tr></thead><tbody id="tr"></tbody></table></div>
+  </div>
+</div>
+<script>
+const $ = s => document.querySelector(s);
+const num = (n, d = 2) => (n == null || !isFinite(n)) ? '--' : Number(n).toFixed(d);
+const usd = n => (n == null || !isFinite(n)) ? '--' : (n >= 0 ? '+' : '') + Number(n).toFixed(2) + 'U';
+const pct = n => (n == null || !isFinite(n)) ? '--' : (n >= 0 ? '+' : '') + Number(n).toFixed(2) + '%';
+const cls = n => n == null ? '' : (n > 0 ? 'up' : (n < 0 ? 'down' : ''));
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const hhmm = s => (s || '').slice(5, 16).replace('T', ' ');
+
+function kpi(d) {
+  const a = d.account || {}, s = d.stats || {};
+  const cards = [
+    ['账户权益', num(a.equity) + '<small>U</small>', '钱包 ' + num(a.wallet) + 'U'],
+    ['累计收益', '<span class="' + cls(a.returnPct) + '">' + pct(a.returnPct) + '</span>', '自 ' + num(a.start_equity) + 'U 起'],
+    ['已实现盈亏', '<span class="' + cls(a.realized) + '">' + usd(a.realized) + '</span>', '浮动 ' + usd(a.unrealized)],
+    ['胜率', s.win_rate == null ? '--' : num(s.win_rate, 1) + '%', (s.wins || 0) + ' 胜 / ' + (s.trades || 0) + ' 笔'],
+    ['盈亏比', s.pf == null ? '--' : num(s.pf, 2), '均盈 ' + usd(s.avg_win) + ' · 均亏 ' + usd(s.avg_loss)],
+    ['手续费', usd(-(s.fees || 0)), '双边 0.04%'],
+  ];
+  $('#kpi').innerHTML = cards.map(c =>
+    '<div class="lcard"><div class="l">' + c[0] + '</div><div class="v">' + c[1] + '</div><div class="s">' + c[2] + '</div></div>').join('');
+}
+
+function curve(d) {
+  const pts = (d.equity_curve || []).filter(p => p.equity);
+  const c = $('#curve');
+  if (pts.length < 2) { c.innerHTML = '<text x="10" y="20" fill="#9aa1ab" font-size="11">数据累积中</text>'; $('#curve-n').textContent = '至少 2 个点'; return; }
+  const ys = pts.map(p => Number(p.equity));
+  const lo = Math.min(...ys), hi = Math.max(...ys), pad = (hi - lo) * 0.15 || 0.5;
+  const y0 = lo - pad, y1 = hi + pad, W = 600, H = 120;
+  const coords = pts.map((p, i) => [i * W / (pts.length - 1), H - (Number(p.equity) - y0) / (y1 - y0) * H]);
+  const line = coords.map(c => c[0].toFixed(1) + ',' + c[1].toFixed(1)).join(' ');
+  const area = '0,' + H + ' ' + line + ' ' + W + ',' + H;
+  const up = ys[ys.length - 1] >= ys[0];
+  c.innerHTML = '<polygon points="' + area + '" fill="' + (up ? '#eef2ff' : '#fff1f0') + '"/>'
+    + '<polyline points="' + line + '" fill="none" stroke="' + (up ? '#3b4ea8' : '#b42318') + '" stroke-width="2"/>';
+  $('#curve-n').textContent = num(lo) + ' ~ ' + num(hi) + 'U · ' + pts.length + ' 点';
+}
+
+function positions(d) {
+  const ps = d.positions || [];
+  $('#pos-n').textContent = ps.length + ' 笔 · 名义合计 ' + num(ps.reduce((s, p) => s + (Number(p.notional) || 0), 0)) + 'U';
+  $('#pos').innerHTML = ps.length ? ps.map(p => '<tr>'
+    + '<td>' + esc(p.cn || p.sym) + ' <span class="mut">' + esc(p.sym) + '</span></td>'
+    + '<td><span class="tag ' + (p.side === 'short' ? 's' : 'l') + '">' + (p.side === 'short' ? '空' : '多') + '</span></td>'
+    + '<td class="r">' + num(p.entry, 4) + '</td>'
+    + '<td class="r">' + num(p.price, 4) + '</td>'
+    + '<td class="r">' + num(p.notional) + 'U</td>'
+    + '<td class="r">' + num(p.margin) + 'U</td>'
+    + '<td class="r ' + cls(p.pnl) + '">' + usd(p.pnl) + ' (' + pct(p.pnl_pct) + ')</td>'
+    + '<td class="r">' + num(p.stop, 4) + '</td>'
+    + '<td class="mut">' + hhmm(p.opened) + '</td></tr>').join('')
+    : '<tr><td colspan="9" class="empty">当前空仓</td></tr>';
+}
+
+function days(d) {
+  const ds = d.days || [];
+  $('#day-n').textContent = ds.length + ' 天';
+  $('#day').innerHTML = ds.length ? ds.map(x => '<tr>'
+    + '<td>' + esc(x.date) + '</td><td class="r">' + x.trades + '</td><td class="r">' + x.wins + '</td>'
+    + '<td class="r">' + (x.trades ? num(x.wins / x.trades * 100, 1) + '%' : '--') + '</td>'
+    + '<td class="r ' + cls(x.pnl) + '">' + usd(x.pnl) + '</td></tr>').join('')
+    : '<tr><td colspan="5" class="empty">还没有平仓记录</td></tr>';
+}
+
+function trades(d) {
+  const ts = d.trades || [];
+  $('#tr-n').textContent = ts.length + ' 条 · 最新在上';
+  $('#tr').innerHTML = ts.length ? ts.splice(0, 200).map(t => '<tr>'
+    + '<td class="mut">' + hhmm(t.ts) + '</td>'
+    + '<td>' + esc(t.cn || t.sym) + '</td>'
+    + '<td>' + (t.action === 'open'
+        ? '<span class="tag ' + (t.side === 'short' ? 's' : 'l') + '">开' + (t.side === 'short' ? '空' : '多') + '</span>'
+        : '<span class="tag">平仓</span>') + '</td>'
+    + '<td class="r">' + num(t.price, 4) + '</td>'
+    + '<td class="r">' + num(t.notional) + 'U</td>'
+    + '<td class="r ' + cls(t.action === 'open' ? null : t.pnl) + '">' + (t.action === 'open' ? '--' : usd(t.pnl)) + '</td>'
+    + '<td class="mut">' + esc(t.reason) + '</td></tr>').join('')
+    : '<tr><td colspan="7" class="empty">还没有成交</td></tr>';
+}
+
+async function load() {
+  try {
+    const r = await fetch('data/binance_perp_live.json?t=' + Date.now(), {cache: 'no-store'});
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    $('#meta').textContent = '更新于 ' + (d.generatedAt || '--').replace('T', ' ').slice(0, 19) + ' · 15min 决策';
+    $('#mode').textContent = d.mode || '实盘';
+    kpi(d); curve(d); positions(d); days(d); trades(d);
+  } catch (e) {
+    $('#meta').textContent = '读取失败：' + e.message;
+    $('#kpi').innerHTML = '<div class="lcard"><div class="l">实盘记录</div><div class="v">--</div><div class="s">data/binance_perp_live.json 未生成，检查 perp_live 服务</div></div>';
+  }
+}
+load();
+setInterval(load, 60000);
+</script>
+</body>
+</html>

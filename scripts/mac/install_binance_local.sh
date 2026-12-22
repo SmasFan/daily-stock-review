@@ -70,8 +70,52 @@ EOF
 }
 
 bot_plist com.smas.dsr.bn-arena arena_engine.py arena.log
-bot_plist com.smas.dsr.bn-perp perp_sim.py perp.log --loop --interval 900
 bot_plist com.smas.dsr.bn-short15m short15m_paper.py short15m.log
+bot_plist com.smas.dsr.bn-rsi2 rsi2_paper.py rsi2.log
+
+# 全天候双向盘：2026-12-22 起走实盘执行层（perp_live.py），影子版 perp_sim.py 停用。
+# 实盘必须走主网（demo 没有中国/港股合约），所以这里固定 FAPI_URL，algo 止损才不会发到测试网。
+write_plist com.smas.dsr.bn-perp-live "$AGENT/com.smas.dsr.bn-perp-live.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.smas.dsr.bn-perp-live</string>
+  <key>ProgramArguments</key><array>
+    <string>/bin/bash</string>
+    <string>$ROOT/scripts/mac/wait_proxy_run.sh</string>
+    <string>$PY</string><string>-u</string><string>$BT/perp_live.py</string>
+    <string>--loop</string><string>--interval</string><string>900</string>
+  </array>
+  <key>WorkingDirectory</key><string>$BT</string>
+  <key>EnvironmentVariables</key><dict>
+    <key>PATH</key><string>/Users/smas/b/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>PYTHONUNBUFFERED</key><string>1</string>
+    <key>FAPI_URL</key><string>https://fapi.binance.com</string>
+  </dict>
+  <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>StandardOutPath</key><string>$BT/perp_live.log</string>
+  <key>StandardErrorPath</key><string>$BT/perp_live.log</string>
+</dict></plist>
+EOF
+
+# 实盘心跳自愈：每 3 分钟检查 perp_live 进程 + 账本/状态 mtime；心跳停了就重启进程重建交易所 session。
+write_plist com.smas.dsr.bn-perp-live-watch "$AGENT/com.smas.dsr.bn-perp-live-watch.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.smas.dsr.bn-perp-live-watch</string>
+  <key>ProgramArguments</key><array>
+    <string>$PY</string><string>$BT/perp_live_watch.py</string>
+  </array>
+  <key>WorkingDirectory</key><string>$BT</string>
+  <key>StartInterval</key><integer>180</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>$BT/perp_live_watch.log</string>
+  <key>StandardErrorPath</key><string>$BT/perp_live_watch.log</string>
+  <key>ProcessType</key><string>Background</string>
+</dict></plist>
+EOF
 
 write_plist com.smas.dsr.serve7584 "$AGENT/com.smas.dsr.serve7584.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -108,7 +152,7 @@ write_plist com.smas.dsr.awake "$AGENT/com.smas.dsr.awake.plist" <<'EOF'
 </dict></plist>
 EOF
 
-for label in com.smas.dsr.vpstunnel com.smas.dsr.bn-arena com.smas.dsr.bn-perp com.smas.dsr.bn-short15m com.smas.dsr.serve7584 com.smas.dsr.awake; do
+for label in com.smas.dsr.vpstunnel com.smas.dsr.bn-arena com.smas.dsr.bn-perp-live com.smas.dsr.bn-perp-live-watch com.smas.dsr.bn-short15m com.smas.dsr.bn-rsi2 com.smas.dsr.serve7584 com.smas.dsr.awake; do
   launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
   launchctl bootstrap "gui/$(id -u)" "$AGENT/$label.plist"
   echo "  ▶ loaded $label"
