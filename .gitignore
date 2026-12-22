@@ -51,4 +51,6 @@ binance-llm-bot/*.out
 
 # 本地回测数据副本 / 本机状态备份（不入库）
 binance-llm-bot/backtest/data_binance/
+binance-llm-bot/backtest/bn15m/
+binance-llm-bot/backtest/data_perp30/
 binance-llm-bot/backup_state/

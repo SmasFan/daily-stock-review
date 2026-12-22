@@ -12,7 +12,7 @@ import time
 
 import ccxt
 
-OUT = '/opt/dsr-bot/bn15m'
+OUT = os.environ.get('BN15M_DIR', '/opt/dsr-bot/bn15m')
 ALL = ['AMZN', 'COIN', 'CRCL', 'EWJ', 'GOOGL', 'HOOD', 'INTC', 'META', 'MSTR',
        'MU', 'NVDA', 'PAYP', 'PLTR', 'QQQ', 'SAMSUNG', 'SKHYNIX', 'SOXL',
        'SOXS', 'SPY', 'TSLA', 'XAG', 'XAU', 'XPT']
@@ -46,8 +46,12 @@ def fetch_all(ex, sym, since_ms):
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    ex = ccxt.binance({'enableRateLimit': True, 'timeout': 30000,
-                       'options': {'defaultType': 'future', 'fetchMarkets': ['linear']}})
+    opt = {'enableRateLimit': True, 'timeout': 30000,
+           'options': {'defaultType': 'future', 'fetchMarkets': ['linear']}}
+    proxy = os.environ.get('BN_PROXY')
+    if proxy:
+        opt['httpsProxy'] = proxy
+    ex = ccxt.binance(opt)
     ex.load_markets()
     since_ms = int(SINCE.timestamp() * 1000)
     for i, name in enumerate(ALL, 1):

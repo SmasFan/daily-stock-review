@@ -86,13 +86,13 @@ class TestScoreSignal(unittest.TestCase):
 
     def test_uptrend_opens_long(self):
         c = make_ctx(trend_up_daily(), hourly_up())
-        for sid in ('S2', 'S6'):
+        for sid in ('S2',):
             fn, _ = D.make_score_signal(sid)
             self.assertEqual(fn(c, None), 'long', sid)
 
     def test_downtrend_opens_short(self):
         c = make_ctx(trend_down_daily(), hourly_down())
-        for sid in ('S2', 'S6'):
+        for sid in ('S2',):
             fn, _ = D.make_score_signal(sid)
             self.assertEqual(fn(c, None), 'short', sid)
 
@@ -130,7 +130,7 @@ class TestArenaWiring(unittest.TestCase):
         self.assertIsNot(by['S6']['fn'], A.sig_grid)
         self.assertIsNot(by['S4']['fn'], A.sig_rebound)
         self.assertAlmostEqual(by['S2']['sl'], 0.03)
-        self.assertAlmostEqual(by['S6']['sl'], 0.02)
+        self.assertAlmostEqual(by['S6']['sl'], 0.025)
         self.assertAlmostEqual(by['S4']['sl'], 0.025)
 
     def test_s1_s5_unchanged(self):

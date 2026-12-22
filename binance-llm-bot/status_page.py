@@ -466,6 +466,13 @@ def dump_status_json(procs, pos_list, short_pos, bal, trades,
 
 
 ARENA_JSON = os.path.join(BASE, '..', 'data', 'binance_arena.json')
+ARENA_BACKTEST = {
+    'S1': {'return_pct': 0.4, 'mdd_pct': 13.8},
+    'S5': {'return_pct': -17.1, 'mdd_pct': 26.0},
+    'S2': {'return_pct': -30.8, 'mdd_pct': 41.3},
+    'S6': {'return_pct': 16.3, 'mdd_pct': 8.2},
+    'S4': {'return_pct': -11.4, 'mdd_pct': 28.7},
+}
 
 
 def _arena_data():
@@ -492,12 +499,15 @@ def arena_panels():
         pc = float(s.get('pnl_pct') or 0)
         c2 = 'up' if pc > 0 else ('down' if pc < 0 else 'dim')
         wr = ('%.1f%%' % s['win_rate']) if s.get('win_rate') is not None else '—'
+        bt = s.get('backtest') or ARENA_BACKTEST.get(s.get('id')) or {}
+        bt_text = ('%+.1f%% / %.1f%%' % (float(bt.get('return_pct') or 0),
+                                         float(bt.get('mdd_pct') or 0))) if bt else '—'
         rows.append(
             '<tr><td>%d</td><td><b>%s</b><br><span class="dim">%s</span></td><td>%g%%</td>'
-            '<td class="%s"><b>%+.2f%%</b></td><td class="%s">%+.2f U</td><td>%s</td>'
+            '<td class="%s"><b>%+.2f%%</b></td><td>%s</td><td class="%s">%+.2f U</td><td>%s</td>'
             '<td>%d</td><td>%d/%d</td><td>%.0fU</td></tr>'
             % (i, s.get('id') or '', s.get('name') or '', float(s.get('weight') or 0) * 100,
-               c2, pc, c2, float(s.get('pnl_usd') or 0), wr,
+               c2, pc, bt_text, c2, float(s.get('pnl_usd') or 0), wr,
                int(s.get('trades') or 0), int(s.get('open') or 0),
                int(s.get('max_pos') or 0), float(s.get('notional') or 0)))
     def _nm(p):
@@ -530,11 +540,11 @@ def arena_panels():
         '<div class="panel-head"><h2>策略竞技场</h2>'
         '<span class="hint">%.2f U · 收益 <b class="%s">%+.2f%%</b> · %gx 杠杆 · 已平仓 %d 笔 · '
         '每 %.0fmin 巡检 · %g 标</span></div>'
-        '<div class="note" style="margin-bottom:10px">6 个策略共用同一 100U 与同一批标的：'
+        '<div class="note" style="margin-bottom:10px">6 个策略共用同一 100U 与同一批标的；历史半年列显示收益 / 最大回撤：'
         '空仓时按胜率优先级（S1&gt;S5&gt;S2&gt;S6&gt;S4）仲裁，每只票同一时刻只归一个策略；'
         '平仓只由开仓策略决定。收益按各策略分配的权重折算，胜率按该策略自己的成交统计。</div>'
         '<div class="tblwrap"><table><tr><th>#</th><th>策略</th><th>权重</th><th>收益</th>'
-        '<th>盈亏</th><th>胜率</th><th>成交</th><th>持仓</th><th>单笔名义</th></tr>'
+        '<th>历史半年</th><th>盈亏</th><th>胜率</th><th>成交</th><th>持仓</th><th>单笔名义</th></tr>'
         '%s</table></div>'
         '<div class="panel-head" style="margin-top:18px"><h2>当前持仓</h2>'
         '<span class="hint">共 %d 笔 · 已实现 %+.2f U · 浮动 %+.2f U</span></div>'

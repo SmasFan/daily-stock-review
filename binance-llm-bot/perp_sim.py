@@ -11,6 +11,8 @@ PENDING_TRADING，因此这一池用「主网公开行情 + 本地虚拟记账�
   * 时段：7x24，只标注「盘前 / 盘中 / 盘后 / 夜盘 / 周末」，不做任何闸门
   * 方向：long / short 双向，1h 未收 K 线的最新价即可触发（夜盘、盘前照常）
   * 杠杆：PERP_LEV 默认 5x，风控 8% 止损 / 12% 止盈 / 峰值回吐 50%
+  * 阈值（2026-12-22 起）：动量 ±3% 开仓、±1% 离场。原 ±1.5%/±0.4% 换手过高，
+    回测里 4063 笔的手续费吃掉约 60pp 权益（FOUR_BOTS.md）。
 
 输出：data/binance_perp.json（前端读）；状态：state_perp.json
 用法：python3 perp_sim.py --once | --loop [--interval 900]
@@ -40,8 +42,8 @@ START_CASH = float(os.environ.get('PERP_CASH', '100'))
 LEV = float(os.environ.get('PERP_LEV', '5'))
 RISK = float(os.environ.get('PERP_RISK', '0.5'))     # 总名义 = 净值 * LEV * RISK
 MOM_N = int(os.environ.get('PERP_MOM_N', '12'))       # 1h K 线动量回看根数
-MOM_TH = float(os.environ.get('PERP_MOM_TH', '0.015'))  # ±1.5% 开仓阈值
-EXIT_TH = float(os.environ.get('PERP_EXIT_TH', '0.004'))  # 动量归零平仓
+MOM_TH = float(os.environ.get('PERP_MOM_TH', '0.03'))  # ±3% 开仓阈值（原 1.5% 换手过高）
+EXIT_TH = float(os.environ.get('PERP_EXIT_TH', '0.01'))  # 动量归零平仓（原 0.4%）
 SL_PCT = float(os.environ.get('PERP_SL', '0.08'))
 TP_PCT = float(os.environ.get('PERP_TP', '0.12'))
 GIVE_BACK = float(os.environ.get('PERP_GIVE_BACK', '0.5'))

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>币安 · 竞技场 & 全天候盘</title>
+<title>币安 · 多策略竞技场 & 全天候双向盘</title>
 <style>
   .bwrap{max-width:1120px;margin:0 auto;padding:14px 12px 28px}
   .bhead{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:12px}
@@ -57,50 +57,58 @@
 <link rel="stylesheet" href="assets/css/smasfx.css?v=2">
 <script src="assets/js/smasfx-nav.js?v=3"></script>
 </head>
-<body data-dsr-title="币安 Bot" data-dsr-sub="竞技场 × 全天候双向盘 · 策略与页面已合并" data-dsr-active="binance">
+<body data-dsr-title="币安 Bot" data-dsr-sub="多策略竞技场 × 全天候双向盘 · 策略与页面已合并" data-dsr-active="binance">
 <div class="bwrap">
   <div class="bhead">
     <div class="btabs" role="tablist">
-      <button class="btab on" data-tab="arena" type="button">竞技场</button>
+      <button class="btab on" data-tab="arena" type="button">多策略竞技场</button>
       <button class="btab" data-tab="perp" type="button">全天候双向盘</button>
-      <button class="btab" data-tab="short15m" type="button">15m 短线观察</button>
+      <button class="btab" data-tab="short15m" type="button">15分钟短线</button>
+      <button class="btab" data-tab="rsi2" type="button">RSI2反转</button>
       <button class="btab" data-tab="strat" type="button">策略说明</button>
     </div>
     <div class="bmeta" id="bmeta">加载中…</div>
   </div>
 
   <section class="bpane on" id="tab-arena">
-    <div id="arena-body"><div class="bempty">币安竞技场数据加载中…</div></div>
+    <div id="arena-body"><div class="bempty">多策略竞技场数据加载中…</div></div>
   </section>
 
   <section class="bpane" id="tab-perp">
+    <div class="bmeta" style="margin:0 0 8px">实盘账户成交流水与逐日盈亏：<a href="perp_live.html" style="color:var(--brand);font-weight:600">实盘记录 →</a></div>
     <iframe class="perp-frame" id="perp-frame" title="全天候双向盘" loading="lazy"></iframe>
   </section>
 
   <section class="bpane" id="tab-short15m">
-    <div id="short15m-body"><div class="bempty">15m 短线观察加载中…</div></div>
+    <div id="short15m-body"><div class="bempty">15分钟短线加载中…</div></div>
+  </section>
+
+  <section class="bpane" id="tab-rsi2">
+    <div id="rsi2-body"><div class="bempty">RSI2反转加载中…</div></div>
   </section>
 
   <section class="bpane" id="tab-strat">
     <div class="bpanel">
       <div class="bpanel-head">策略总览 <span class="n">币安 TradFi 永续 · 统一入口</span></div>
       <div class="bstrat">
-        <h3>一、币安竞技场（6 策略共用一个账户 · 23 只 TradFi 永续 · 5x）</h3>
+        <h3>一、多策略竞技场（5 策略共用一个账户 + S3 影子账 · 23 只 TradFi 永续 · 5x）</h3>
         <p>同一 symbol 同一时刻只归一个策略：空仓按优先级 <code>S1 &gt; S5 &gt; S2 &gt; S6 &gt; S4</code> 仲裁开仓；持仓只由开仓策略决定离场；SOXL/SOXS 同族互斥；平仓后 20 分钟冷却。</p>
         <table class="btable">
           <thead><tr><th>策略</th><th>权重</th><th>最多持仓</th><th>单笔名义</th><th>止损</th><th>规则</th></tr></thead>
           <tbody>
-            <tr><td><b>S1</b> 日内双向</td><td>60%</td><td>6</td><td>50U</td><td>2%</td><td>日线 20 根动量 &gt;+2% 定多 / &lt;-2% 定空；1h 12 根动量 ±1% 且价在 1h SMA200 同侧才触发；日线方向翻转或 1h 动量衰减到 0 离场</td></tr>
+            <tr><td><b>S1</b> 日内择时</td><td>60%</td><td>6</td><td>50U</td><td>2%</td><td>只做多（2026-12-22 起关闭空头腿，<code>ARENA_S1_SHORT=1</code> 可恢复）：日线 20 根动量 &gt;+2% 定多；1h 12 根动量 ±1% 且价在 1h SMA200 上侧才触发；日线转平/翻空或 1h 动量衰减到 0 离场</td></tr>
             <tr><td><b>S5</b> 区间突破</td><td>20%</td><td>2</td><td>25U</td><td>2.5%</td><td>1h 收盘破前 24 根高/低 0.2% 追多/空；回 1h SMA50 或反向破位离场</td></tr>
             <tr><td><b>S2</b> 趋势打分</td><td>8%</td><td>2</td><td>20U</td><td>3%</td><td>多因子权重 (1,0,2,2,0)，净分 ≥+0.65 做多 / ≤-0.65 做空；持仓净分跌破 +0.15（多）或高于 -0.15（空）离场</td></tr>
             <tr><td><b>S6</b> 均衡打分</td><td>7%</td><td>2</td><td>17.5U</td><td>2%</td><td>多因子权重 (1,1,1,1,1)，开仓 ±0.65 / 离场 ±0.25</td></tr>
             <tr><td><b>S4</b> 反转打分</td><td>5%</td><td>1</td><td>12.5U</td><td>2.5%</td><td>多因子权重 (0,0,0,0,3)，开仓 ±0.65 / 离场 ±0.25；半仓</td></tr>
-            <tr><td>S3 双均线</td><td>0</td><td>—</td><td>—</td><td>—</td><td>回测 -25.3%，不上线</td></tr>
+            <tr><td><b>S3</b> 双均线 <span class="u-mut">影子</span></td><td>0（影子按 5% 折算）</td><td>1</td><td>5U</td><td>2.5%</td><td>1h SMA20 上穿/下穿 SMA50 双向。回测 -25.3% 不上线，只记影子账：不占槽位、不参与仲裁、不下单，收益率与其他策略同口径可比</td></tr>
           </tbody>
         </table>
         <p><b>统一多因素打分器</b>（S2/S4/S6 共用）：日线 20 根动量 ±2%；1h 12 根动量 ±1%；日线 vs SMA50；1h vs SMA200；偏离 SMA20 ±3%（按策略取超买/超卖方向）。各因子投 -1/0/+1，按权重加权归一到 -1..1。</p>
         <ul>
           <li>单笔名义 = <code>100U × 策略权重 / 该策略最大持仓数 × 5x × risk系数</code></li>
+          <li>每个策略（含不上线的 S3）都有独立账本；被门槛/槽位/熔断挡掉的信号记入「跳过记录」，不再静默丢弃</li>
+          <li>连亏熔断：连续 3 笔平仓亏损 → 停开仓 6 小时（已有仓位照常止损/离场），解除后重新计数</li>
           <li>每笔开仓即挂 reduceOnly 止损；本地守卫每 30 秒扫仓按登记止损兜底；第一版不接分批止盈/移动止盈</li>
           <li>当前页面默认 <b>PAPER 模拟</b>：主网公开行情 + 本地虚拟账本，不调用任何真实下单接口</li>
         </ul>
@@ -108,12 +116,46 @@
         <h3>二、全天候双向盘（影子模拟 · 主网公开行情 · 虚拟记账）</h3>
         <p>100U 虚拟资金、5x、最多 12 个持仓，总名义 = 净值 × 5 × 0.5 等权分配；30 个合约（13 美股 + 2 中国大陆 + 15 港股/中概），7×24 连续巡检。</p>
         <ul>
-          <li>信号：1h 12 根动量 &gt;+1.5% 做多、&lt;-1.5% 做空；动量回落 ±0.4% 内或方向反转平仓</li>
+          <li>信号：1h 12 根动量 &gt;+3% 做多、&lt;-3% 做空；动量回落 ±1% 内或方向反转平仓（2026-12-22 起，原 ±1.5%/±0.4% 手续费吃光收益）</li>
           <li>风控：固定止损 8%、固定止盈 12%、峰值回吐 50%（峰值浮盈达到 7.2% 后回吐一半止盈）；双边手续费 0.04%</li>
-          <li>不接任何真实下单接口；该视图已并入本页「全天候双向盘」标签</li>
+          <li>2026-12-22 起已接实盘（真实资金、主网 USD-M），执行细节与实盘持仓见下方第四节；历史纸面账本保留在 <code>state_perp.json</code></li>
         </ul>
 
-        <h3>三、原美股模拟盘（已下线，不再单独运行）</h3>
+        <h3>三、RSI2反转（日线 RSI(2) 均值回归 · 独立账本）</h3>
+        <p>独立 100U 纸面账户，不占主账户，不真实下单；23 只 TradFi 永续日线，最多 5 仓，单笔名义 = 权益 × 2x × 0.5 / 5。</p>
+        <ul>
+          <li>指标：<code>RSI(2)</code>（近 2 日涨跌）、<code>SMA200</code>、<code>ATR(14)</code></li>
+          <li>开仓：收盘 &gt; SMA200 且 RSI(2) &lt; 10 做多；收盘 &lt; SMA200 且 RSI(2) &gt; 90 做空；日线收盘出信号，下一交易日开盘成交</li>
+          <li>离场：多 RSI(2) &gt; 60 / 空 RSI(2) &lt; 40；或反向 3×ATR 止损；离场后冷却 2 个交易日；双边手续费 0.04%</li>
+        </ul>
+
+        <h3>四、实盘 · 全天候双向盘（真实下单 · 币安主网 USD-M）</h3>
+        <div class="bpanel" style="margin:10px 0 12px">
+          <div class="bpanel-head">实盘账户 <span class="n" id="live-meta">加载中…</span>
+            <a href="perp_live.html" style="margin-left:10px;font-weight:600;color:var(--brand);text-decoration:none">完整实盘记录 →</a></div>
+          <div class="bpanel-body">
+            <div class="bgrid" id="live-kpi"></div>
+            <table class="btable" style="margin-top:4px"><thead><tr>
+              <th>标的</th><th>方向</th><th class="r">入场</th><th class="r">现价</th><th class="r">名义</th>
+              <th class="r">保证金</th><th class="r">浮盈亏</th><th class="r">止损</th><th>开仓</th>
+            </tr></thead><tbody id="live-pos"><tr><td colspan="9" class="u-mut">加载中…</td></tr></tbody></table>
+          </div>
+        </div>
+        <table class="btable">
+          <thead><tr><th>项目</th><th>实盘口径</th><th>说明</th></tr></thead>
+          <tbody>
+            <tr><td>资金与杠杆</td><td>账户全部权益 · 5x</td><td>单笔名义 = 权益 × 5 × 0.5 / 12 ≈ 9U，满仓 12 仓约 108U 名义 / 22U 保证金</td></tr>
+            <tr><td>开平仓</td><td>市价单</td><td>单向持仓，不带 positionSide；平仓用 reduceOnly</td></tr>
+            <tr><td>止损</td><td>服务器端 STOP_MARKET −8%</td><td>开仓后立刻挂 reduceOnly 条件单，引擎挂了也止损；本地每 15 分钟再兜底判一次</td></tr>
+            <tr><td>止盈</td><td>+12% / 峰值回吐 50%</td><td>峰值浮盈 ≥7.2% 后回吐一半即离场（本地判定，非服务器单）</td></tr>
+            <tr><td>对账</td><td>每轮先对账再决策</td><td>交易所仓位与本地账本双向核对；服务器止损打掉会自动补记一笔平仓</td></tr>
+            <tr><td>日亏刹车</td><td>当日 −8% 停开仓</td><td>只停新开仓，已有仓位照常止损/离场；平仓后同标的冷却 60 分钟</td></tr>
+            <tr><td>前置闸门</td><td>启动只读自检</td><td>单向持仓、非多资产、key 无提现、单笔名义 ≥5U、可用保证金够；不通过拒绝启动</td></tr>
+          </tbody>
+        </table>
+        <p class="u-mut" style="margin-top:8px">实盘与纸面共用同一套信号：1h 12 根动量 ±3% 开仓、±1% 离场。唯一差别是执行与真实手续费（双边 0.04%），所以实盘收益不会与纸面完全一致。</p>
+
+        <h3>五、原美股模拟盘（已下线，不再单独运行）</h3>
         <p>原 100 美元美股碎股模拟盘已停止作为独立账户/独立页面运行，其策略说明归档如下：SPY &gt; SMA50 才开新仓；收盘突破前 45 日最高收盘 + 收盘 &gt; SMA50 + RSI14 &lt; 78 入场；单笔风险 = 权益 3%；单票上限 40%；最多 6 只；初始止损 = 入场 − 1.75×ATR14；浮盈达 2R 后启用 峰值 − 2.5×ATR 移动止损。美股方向的模拟交易现在统一在币安 TradFi 永续纸面账户中进行。</p>
       </div>
     </div>
@@ -152,16 +194,25 @@
       + '<div class="bcard"><div class="l">胜率 · 成交</div><div class="v">' + (d.winRate == null ? '--' : num(d.winRate, 1) + '%') + '</div><div class="s">已平仓 ' + (d.trades ?? 0) + ' 笔 · 杠杆 ' + (d.lev || 5) + 'x</div></div>'
       + '</div>';
 
-    html += '<div class="bpanel"><div class="bpanel-head">策略排行 <span class="n">' + ranked.length + ' 个策略 · 按盈亏排序</span></div><div class="bpanel-body"><table class="btable"><thead><tr><th>策略</th><th class="r">权重</th><th class="r">持仓</th><th class="r">笔数</th><th class="r">胜率</th><th class="r">累计盈亏</th><th class="r">收益率</th></tr></thead><tbody>';
+    html += '<div class="bpanel"><div class="bpanel-head">策略排行 <span class="n">' + ranked.length + ' 个策略 · 按盈亏排序 · 含影子账</span></div><div class="bpanel-body"><table class="btable"><thead><tr><th>策略</th><th class="r">权重</th><th class="r">持仓</th><th class="r">笔数</th><th class="r">胜率</th><th class="r">盈亏因子</th><th class="r">累计盈亏</th><th class="r">收益率</th></tr></thead><tbody>';
     if (!ranked.length) html += '<tr><td colspan="7">暂无策略数据</td></tr>';
-    else html += ranked.map(s => '<tr><td><b>' + esc(s.id || '') + '</b> ' + esc(s.name || '') + '</td>'
-      + '<td class="r">' + Math.round((Number(s.weight) || 0) * 100) + '%</td>'
+    else html += ranked.map(s => '<tr><td><b>' + esc(s.id || '') + '</b> ' + esc(s.name || '') + (s.shadow ? ' <span class="u-mut">影子</span>' : '') + '</td>'
+      + '<td class="r">' + (s.shadow ? '影子 ' + Math.round((Number(s.size_weight) || 0.05) * 100) + '%' : Math.round((Number(s.weight) || 0) * 100) + '%') + '</td>'
       + '<td class="r">' + (s.open ?? 0) + ' / ' + (s.max_pos ?? '--') + '</td>'
       + '<td class="r">' + (s.trades ?? 0) + '</td>'
       + '<td class="r">' + (s.win_rate == null ? '--' : num(s.win_rate, 1) + '%') + '</td>'
+      + '<td class="r">' + (s.pf == null ? '--' : num(s.pf, 2)) + '</td>'
       + '<td class="r ' + cls(s.pnl_usd) + '">' + usd(s.pnl_usd) + '</td>'
       + '<td class="r ' + cls(s.pnl_pct) + '">' + pct(s.pnl_pct) + '</td></tr>').join('');
     html += '</tbody></table></div></div>';
+
+    const sk = d.skips || { total: 0, byReason: [], recent: [] };
+    html += '<div class="bpanel"><div class="bpanel-head">跳过记录 <span class="n">' + (sk.total || 0) + ' 条 · 信号被挡不再静默</span></div><div class="bpanel-body">';
+    if (!(sk.recent || []).length) html += '<div class="bempty">暂无被跳过的开仓信号</div>';
+    else html += '<table class="btable"><thead><tr><th>时间</th><th>策略</th><th>标的</th><th>原因</th></tr></thead><tbody>'
+      + sk.recent.map(r => '<tr><td>' + esc(r.when || '') + '</td><td><b>' + esc(r.strategy || '') + '</b></td><td>' + esc(r.name || '') + '</td><td>' + esc(r.reason || '') + '</td></tr>').join('')
+      + '</tbody></table>';
+    html += '</div></div>';
 
     html += '<div class="bpanel"><div class="bpanel-head">当前持仓 <span class="n">' + ps.length + ' 笔 · 虚拟账本' + (d.paper ? '' : '') + '</span></div><div class="bpanel-body"><table class="btable"><thead><tr><th>策略</th><th>标的</th><th>方向</th><th class="r">入场</th><th class="r">现价</th><th class="r">浮盈亏</th><th class="r">名义</th><th class="r">止损</th><th class="r">持有</th></tr></thead><tbody>';
     if (!ps.length) html += '<tr><td colspan="9" class="u-mut">当前空仓</td></tr>';
@@ -181,6 +232,13 @@
     }).join('');
     html += '</tbody></table></div></div>';
 
+    const sp = d.shadowPositions || [];
+    if (sp.length) {
+      html += '<div class="bpanel"><div class="bpanel-head">影子持仓 <span class="n">' + sp.length + ' 笔 · 只记账不下单</span></div><div class="bpanel-body"><table class="btable"><thead><tr><th>策略</th><th>标的</th><th>方向</th><th class="r">入场</th><th class="r">名义</th></tr></thead><tbody>';
+      html += sp.map(p => '<tr><td><b>' + esc(p.strategy || '') + '</b></td><td>' + esc(p.symbol || '') + '</td><td>' + (p.side === 'short' ? '空' : '多') + '</td><td class="r">' + num(p.entry, 4) + '</td><td class="r">' + num(p.notional, 1) + 'U</td></tr>').join('');
+      html += '</tbody></table></div></div>';
+    }
+
     html += '<div class="bpanel"><div class="bpanel-head">最近平仓 <span class="n">' + trades.length + ' 笔</span></div><div class="bpanel-body"><table class="btable"><thead><tr><th>时间</th><th>策略</th><th>标的</th><th>方向</th><th class="r">入场</th><th class="r">出场</th><th class="r">盈亏</th><th>原因</th></tr></thead><tbody>';
     if (!trades.length) html += '<tr><td colspan="8" class="u-mut">暂无已平仓交易</td></tr>';
     else html += trades.map(t => '<tr><td>' + esc(ts(t.ts_out)) + '</td><td><b>' + esc(t.strategy || '') + '</b></td><td>' + esc(t.name || '') + '</td><td>' + (t.side === 'short' ? '空' : '多') + '</td><td class="r">' + num(t.entry, 4) + '</td><td class="r">' + num(t.exit, 4) + '</td><td class="r ' + cls(t.pnl_usd) + '">' + usd(t.pnl_usd) + ' (' + pct(t.pnl_pct) + ')</td><td>' + esc(t.why || '') + '</td></tr>').join('');
@@ -192,6 +250,43 @@
     html += '</div></div>';
 
     $('#arena-body').innerHTML = html;
+  }
+
+  // 实盘（perp_live.py 写 data/binance_perp_live.json）：策略说明页顶部摘要 + 当前持仓
+  function renderLive(d) {
+    const a = d.account || {}, s = d.stats || {}, ps = d.positions || [];
+    $('#live-meta').textContent = (d.mode || '实盘') + ' · 更新于 ' + String(d.generatedAt || '--').replace('T', ' ').slice(0, 19);
+    const cards = [
+      ['账户权益', num(a.equity, 2) + '<small>U</small>', '钱包 ' + num(a.wallet, 2) + 'U'],
+      ['累计收益', '<span class="' + cls(a.returnPct) + '">' + pct(a.returnPct) + '</span>', '自 ' + num(a.start_equity, 2) + 'U 起'],
+      ['已实现盈亏', '<span class="' + cls(a.realized) + '">' + usd(a.realized) + '</span>', '浮动 ' + usd(a.unrealized)],
+      ['胜率 · 盈亏比', (s.win_rate == null ? '--' : num(s.win_rate, 1) + '%') + ' · ' + (s.pf == null ? '--' : num(s.pf, 2)),
+       (s.wins || 0) + ' 胜 / ' + (s.trades || 0) + ' 笔 · 手续费 ' + num(s.fees || 0, 2) + 'U'],
+    ];
+    $('#live-kpi').innerHTML = cards.map(c =>
+      '<div class="bcard"><div class="l">' + c[0] + '</div><div class="v">' + c[1] + '</div><div class="s">' + c[2] + '</div></div>').join('');
+    $('#live-pos').innerHTML = ps.length ? ps.map(p => '<tr>'
+      + '<td>' + esc(p.cn || p.sym) + ' <span class="u-mut">' + esc(p.sym) + '</span></td>'
+      + '<td><span class="bdg ' + (p.side === 'short' ? 'short' : 'long') + '">' + (p.side === 'short' ? '空' : '多') + '</span></td>'
+      + '<td class="r">' + num(p.entry, 4) + '</td>'
+      + '<td class="r">' + num(p.price, 4) + '</td>'
+      + '<td class="r">' + num(p.notional, 2) + 'U</td>'
+      + '<td class="r">' + num(p.margin, 2) + 'U</td>'
+      + '<td class="r ' + cls(p.pnl) + '">' + usd(p.pnl) + ' (' + pct(p.pnl_pct) + ')</td>'
+      + '<td class="r">' + num(p.stop, 4) + '</td>'
+      + '<td class="u-mut">' + esc(String(p.opened || '').slice(5, 16).replace('T', ' ')) + '</td></tr>').join('')
+      : '<tr><td colspan="9" class="u-mut">实盘空仓</td></tr>';
+  }
+
+  async function loadLive() {
+    try {
+      const r = await fetch('data/binance_perp_live.json?t=' + Date.now(), { cache: 'no-store' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      renderLive(await r.json());
+    } catch (e) {
+      $('#live-meta').textContent = '实盘记录未生成（' + e.message + '）';
+      $('#live-pos').innerHTML = '<tr><td colspan="9" class="u-mut">读取 data/binance_perp_live.json 失败，检查 perp_live 服务</td></tr>';
+    }
   }
 
   async function loadArena() {
@@ -208,7 +303,7 @@
 
   // --- tabs ---
   function showTab(name) {
-    const map = { arena: 'arena', perp: 'perp', strat: 'strat', strategies: 'strat', short15m: 'short15m', s15: 'short15m' };
+    const map = { arena: 'arena', perp: 'perp', strat: 'strat', strategies: 'strat', short15m: 'short15m', s15: 'short15m', rsi2: 'rsi2', rsi2p: 'rsi2' };
     name = map[name] || 'arena';
     document.querySelectorAll('.btab').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
     document.querySelectorAll('.bpane').forEach(p => p.classList.toggle('on', p.id === 'tab-' + name));
@@ -230,6 +325,50 @@
     } catch (e) {
       $('#short15m-body').innerHTML = '<div class="bpanel"><div class="bempty">15m 短线观察数据尚未同步（' + esc(e.message) + '）。<br>VPS 运行 <code>short15m_paper.py</code>（独立 PAPER 观察，不占用 100U 主账户）；本机用 <code>scripts/mac/pull_binance_vps.sh</code> 同步。</div></div>';
     }
+  }
+
+  async function loadRsi2() {
+    try {
+      const r = await fetch('data/binance_rsi2.json?t=' + Date.now(), { cache: 'no-store' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      renderRsi2(await r.json());
+    } catch (e) {
+      $('#rsi2-body').innerHTML = '<div class="bpanel"><div class="bempty">RSI2 反转观察数据尚未同步（' + esc(e.message) + '）。<br>本机运行 <code>rsi2_paper.py</code>（独立 PAPER 观察，不占用 100U 主账户）。</div></div>';
+    }
+  }
+
+  function renderRsi2(d) {
+    const ps = d.positions || [];
+    const trades = d.tradeList || [];
+    const cands = d.candidates || [];
+    const logs = (d.log || []).slice().reverse();
+    const p = d.params || {};
+    let h = '<div class="bgrid">'
+      + '<div class="bcard"><div class="l">独立观察权益</div><div class="v">' + num(d.equity, 2) + '<small>U</small></div><div class="s ' + cls(d.returnPct) + '">累计 ' + pct(d.returnPct) + ' · 起始 ' + num(d.start, 0) + 'U</div></div>'
+      + '<div class="bcard"><div class="l">虚拟持仓</div><div class="v">' + ps.length + '<small> / ' + (p.max_pos || 5) + '</small></div><div class="s">已实现 ' + usd(d.realized) + ' · 杠杆 ' + (d.lev || 2) + 'x</div></div>'
+      + '<div class="bcard"><div class="l">已平仓</div><div class="v">' + (d.trades ?? 0) + '<small> 笔</small></div><div class="s">' + esc(d.generatedAt || '--') + '</div></div>'
+      + '<div class="bcard"><div class="l">RSI 阈值 / 止损</div><div class="v">' + num(p.rsi_lo || 10, 0) + ' / ' + num(p.rsi_hi || 90, 0) + '</div><div class="s">SMA' + (p.sma_n || 200) + ' 方向 · ' + num(p.stop_atr || 3, 0) + '×ATR 止损 · ' + esc(p.timeframe || '1d') + '</div></div>'
+      + '</div>';
+
+    h += '<div class="bpanel"><div class="bpanel-head">候选 C · RSI2 反转观察 <span class="n">独立 PAPER · 不占主账户 · 日线 RSI(2)+SMA200 方向过滤</span></div><div class="bpanel-body"><div class="bempty" style="padding:10px 0;text-align:left">' + esc(d.strategy || 'RSI2 策略') + ' · 冷却 ' + (p.cooldown_bars || 2) + ' 天 · 双边手续费 ' + num((p.fee || 0) * 100, 2) + '% · 仅观察不下单</div></div></div>';
+
+    h += '<div class="bpanel"><div class="bpanel-head">虚拟持仓 <span class="n">' + ps.length + ' 笔</span></div><div class="bpanel-body"><table class="btable"><thead><tr><th>标的</th><th>方向</th><th class="r">入场</th><th class="r">现价</th><th class="r">浮盈亏</th><th class="r">名义</th><th class="r">止损</th><th class="r">RSI2</th><th class="r">持有</th></tr></thead><tbody>';
+    if (!ps.length) h += '<tr><td colspan="9" class="u-mut">当前空仓</td></tr>';
+    else h += ps.map(x => '<tr><td>' + esc(x.symbol || '') + (x.cn ? ' <span class="u-mut">' + esc(x.cn) + '</span>' : '') + '</td><td><span class="bdg ' + (x.side === 'short' ? 'short' : 'long') + '">' + (x.side === 'short' ? '空' : '多') + '</span></td><td class="r">' + num(x.entry, 4) + '</td><td class="r">' + num(x.price, 4) + '</td><td class="r ' + cls(x.pnl) + '">' + usd(x.pnl) + ' (' + pct(x.pnlPct) + ')</td><td class="r">' + num(x.notional, 1) + 'U</td><td class="r">' + num(x.sl, 4) + '</td><td class="r">' + (x.rsi == null ? '--' : num(x.rsi, 1)) + '</td><td class="r">' + num(x.holdHours, 1) + 'h</td></tr>').join('');
+    h += '</tbody></table></div></div>';
+
+    h += '<div class="bpanel"><div class="bpanel-head">当前候选信号 <span class="n">' + cands.length + ' 个</span></div><div class="bpanel-body"><table class="btable"><thead><tr><th>标的</th><th>方向</th><th class="r">当日开盘价</th><th class="r">前收</th><th class="r">RSI2</th><th class="r">SMA200</th><th class="r">评分</th></tr></thead><tbody>';
+    if (!cands.length) h += '<tr><td colspan="7" class="u-mut">本轮无 RSI 极值信号</td></tr>';
+    else h += cands.map(c => '<tr><td>' + esc(c.symbol) + ' <span class="u-mut">' + esc(CN[c.symbol] || '') + '</span></td><td>' + (c.side === 'short' ? '空' : '多') + '</td><td class="r">' + num(c.price, 4) + '</td><td class="r">' + num(c.close, 4) + '</td><td class="r">' + num(c.rsi, 1) + '</td><td class="r">' + num(c.sma200, 4) + '</td><td class="r">' + num(c.score, 2) + '</td></tr>').join('');
+    h += '</tbody></table></div></div>';
+
+    h += '<div class="bpanel"><div class="bpanel-head">最近平仓 <span class="n">' + trades.length + ' 笔</span></div><div class="bpanel-body"><table class="btable"><thead><tr><th>时间</th><th>标的</th><th>方向</th><th class="r">入场</th><th class="r">出场</th><th class="r">盈亏</th><th>原因</th></tr></thead><tbody>';
+    if (!trades.length) h += '<tr><td colspan="7" class="u-mut">暂无已平仓交易</td></tr>';
+    else h += trades.map(t => '<tr><td>' + esc(ts(Math.floor((t.ts_out || 0) / 1000))) + '</td><td>' + esc(t.name || t.symbol || '') + '</td><td>' + (t.side === 'short' ? '空' : '多') + '</td><td class="r">' + num(t.entry, 4) + '</td><td class="r">' + num(t.exit, 4) + '</td><td class="r ' + cls(t.pnl_usd) + '">' + usd(t.pnl_usd) + ' (' + pct(t.pnl_pct) + ')</td><td>' + esc(t.why || '') + '</td></tr>').join('');
+    h += '</tbody></table></div></div>';
+
+    h += '<div class="bpanel"><div class="bpanel-head">运行日志 <span class="n">' + logs.length + ' 条</span></div><div class="bpanel-body">' + (logs.length ? logs.map(l => '<div class="blogline">' + esc(l) + '</div>').join('') : '<div class="bempty">暂无日志</div>') + '</div></div>';
+    $('#rsi2-body').innerHTML = h;
   }
 
   function renderShort(d) {
@@ -270,7 +409,9 @@
 
   loadArena();
   loadShort();
-  setInterval(() => { if (!document.hidden) { loadArena(); loadShort(); } }, 30000);
+  loadRsi2();
+  loadLive();
+  setInterval(() => { if (!document.hidden) { loadArena(); loadShort(); loadRsi2(); loadLive(); } }, 30000);
 })();
 </script>
 </body>

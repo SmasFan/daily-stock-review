@@ -29,7 +29,7 @@ import sys
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DATA15 = '/opt/dsr-bot/bn15m'
+DATA15 = os.environ.get('BN15M_DIR', '/opt/dsr-bot/bn15m')
 ALL23 = ['AMZN', 'COIN', 'CRCL', 'EWJ', 'GOOGL', 'HOOD', 'INTC', 'META', 'MSTR',
          'MU', 'NVDA', 'PAYP', 'PLTR', 'QQQ', 'SAMSUNG', 'SKHYNIX', 'SOXL',
          'SOXS', 'SPY', 'TSLA', 'XAG', 'XAU', 'XPT']
@@ -148,7 +148,7 @@ def dmetrics_from_curve(curve):
     return dict(total=total, mdd=mdd, sharpe=sharpe)
 
 
-def simulate(syms, start_date, mode='align', sl=0.012, tp=0.02, ai_th=0.0, ai_exit=0.0, cooldown_bars=4, fee=FEE, exit_on_signal=True):
+def simulate(syms, start_date, end_date=None, mode='align', sl=0.012, tp=0.02, ai_th=0.0, ai_exit=0.0, cooldown_bars=4, fee=FEE, exit_on_signal=True):
     """15m 事件回测。mode: align(状态满足即候选) / cross(状态刚成立)。"""
     start_ms = ts_of(start_date)
     data = {}
@@ -159,7 +159,8 @@ def simulate(syms, start_date, mode='align', sl=0.012, tp=0.02, ai_th=0.0, ai_ex
         ind = indicators(d)
         ind['c'] = d['c']; ind['v'] = d['v']
         data[s] = dict(d=d, ind=ind, pos_idx={t: i for i, t in enumerate(d['ts'])})
-    ts_all = sorted({t for s in data for t in data[s]['d']['ts']})
+    end_ms = ts_of(end_date) if end_date else None
+    ts_all = sorted({t for s in data for t in data[s]['d']['ts'] if end_ms is None or t < end_ms})
     last_px = {}
     realized = 0.0
     positions = {}         # sym -> {side, entry, notional, qty, sl, tp, opened}

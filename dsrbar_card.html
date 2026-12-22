@@ -116,6 +116,8 @@
       </div>
       <h4 id="bn-pos-h">持仓</h4>
       <div id="bn-pos"><div class="empty">读取中…</div></div>
+      <h4 id="bn-live-h">实盘 · 全天候双向盘</h4>
+      <div id="bn-live"><div class="empty">读取中…</div></div>
     </section>
 
     <!-- 红利 -->
@@ -180,7 +182,7 @@ const fmt = (n, d = 2) => (n == null || isNaN(n)) ? '—' : Number(n).toLocaleSt
 const pct = n => (n == null || isNaN(n)) ? '—' : (n > 0 ? '+' : '') + Number(n).toFixed(2) + '%';
 const cls = n => n > 0 ? 'up' : (n < 0 ? 'down' : 'dim');
 
-let BANK = null, DIV = null, SIM = null, DIVLV = {}, tab = 'bn', simKey = '', lastOk = 0;
+let BANK = null, DIV = null, SIM = null, LIVE = null, DIVLV = {}, tab = 'bn', simKey = '', lastOk = 0;
 const qs = new URLSearchParams(location.search);
 if (qs.get('tab') === 'dv') tab = 'dv';
 if (qs.get('tab') === 'sl') tab = 'sl';
@@ -200,12 +202,14 @@ if (qs.get('autotest') === '1') setTimeout(() => send('ping'), 1500);
 
 async function load() {
   const bust = '?t=' + Date.now();
-  const [a, b, c] = await Promise.all([
+  const [a, b, c, e] = await Promise.all([
     fetch('data/binance_arena.json' + bust, {cache: 'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null),
     fetch('data/sim_dividend.json' + bust, {cache: 'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null),
     fetch('data/sim_live.json' + bust, {cache: 'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null),
+    fetch('data/binance_perp_live.json' + bust, {cache: 'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null),
   ]);
   if (a) BANK = a;
+  if (e) LIVE = e;
   if (b) { DIV = b; DIVLV = {}; [...(b.positions || []), ...(b.plan || [])].forEach(p => {
     if (p.code && p.levels?.exit_price) DIVLV[p.code] = p.levels.exit_price;
     else if (p.code && p.exit_price) DIVLV[p.code] = p.exit_price;
@@ -236,7 +240,7 @@ function renderBank() {
   $('#bn-chg').className = cls(dayPnlAvg);
   $('#bn-pnl2').innerHTML = '<span class="' + cls(a.dayPnl) + '">当日 ' + u(a.dayPnl) + '</span> / <span class="' + cls(a.cumPnl) + '">累计 ' + u(a.cumPnl) + '</span>';
 
-  $('#bn-pos-h').textContent = ps.length ? '持仓 ' + ps.length + ' · 最长 ' + (a.holdMax || '—') + ' · 当日盈亏均值 ' + pct(dayPnlAvg) : '持仓';
+  $('#bn-pos-h').textContent = ps.length ? '竞技场持仓（纸面） · ' + ps.length + ' 笔 · 当日均值 ' + pct(dayPnlAvg) : '竞技场持仓（纸面）';
   $('#bn-pos').innerHTML = ps.length ? ps.map(p => {
     const isShort = p.side === 'short';
     const lev = (Number(p.notional) && Number(p.margin)) ? (Number(p.notional) / Number(p.margin)).toFixed(0) + 'x' : '—';
@@ -249,6 +253,26 @@ function renderBank() {
       + '<span class="q">' + (p.holdText || '—') + ' · ' + lev + '</span>'
       + '<span class="v ' + cls((isShort ? -1 : 1) * (p.dayChange || 0)) + '">' + pct((isShort ? -1 : 1) * (p.dayChange || 0)) + '</span></div>' + lv;
   }).join('') : '<div class="empty">空仓，等信号</div>';
+}
+
+function renderBankLive() {
+  const el = $('#bn-live'), h = $('#bn-live-h');
+  if (!LIVE) { h.textContent = '实盘 · 全天候双向盘'; el.innerHTML = '<div class="empty">实盘记录未生成</div>'; return; }
+  const a = LIVE.account || {}, s = LIVE.stats || {}, ps = LIVE.positions || [];
+  h.innerHTML = '实盘 · 全天候双向盘 <span style="font-weight:400;color:var(--fg3)">'
+    + fmt(a.equity) + 'U · ' + (a.returnPct >= 0 ? '+' : '') + fmt(a.returnPct) + '% · '
+    + ps.length + ' 笔 · 胜率 ' + (s.win_rate == null ? '—' : fmt(s.win_rate) + '%') + '</span>';
+  el.innerHTML = ps.length ? ps.map(p => {
+    const short = p.side === 'short';
+    const u = (Number(p.notional) && Number(p.margin)) ? (Number(p.notional) / Number(p.margin)).toFixed(0) + 'x' : '—';
+    return '<div class="row"><span class="sd ' + (short ? 's' : 'l') + '">' + (short ? '空' : '多') + '</span>'
+      + '<span class="nm">' + (p.cn || p.sym) + '<i>' + (p.sym || '') + '</i></span>'
+      + '<span class="q">' + fmt(p.notional, 0) + 'U · ' + u + '</span>'
+      + '<span class="v ' + cls(p.pnl) + '">' + (p.pnl >= 0 ? '+' : '') + fmt(p.pnl) + 'U</span></div>'
+      + '<div class="lv"><em>开</em><b class="b">' + fmt(p.entry) + '</b>'
+      + '<em style="margin-left:7px">止损</em><b class="s">' + fmt(p.stop) + '</b>'
+      + '<em style="margin-left:7px">现价</em><b>' + fmt(p.price) + '</b></div>';
+  }).join('') : '<div class="empty">实盘空仓，等信号</div>';
 }
 
 function renderDiv() {
@@ -400,7 +424,7 @@ function renderSim() {
 }
 
 function render() {
-  renderBank(); renderDiv(); renderSim();
+  renderBank(); renderBankLive(); renderDiv(); renderSim();
   $('#bn').classList.toggle('hide', tab !== 'bn');
   $('#dv').classList.toggle('hide', tab !== 'dv');
   $('#sl').classList.toggle('hide', tab !== 'sl');

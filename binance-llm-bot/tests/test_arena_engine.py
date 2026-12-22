@@ -2,6 +2,7 @@
 """arena_engine 单元测试：策略信号纯函数 + 记账/仲裁逻辑（不联网）。"""
 import os
 import sys
+import time
 import unittest
 from unittest import mock
 
@@ -34,6 +35,23 @@ class TestSignals(unittest.TestCase):
         daily = [100 + i for i in range(20)] + [120] * 20   # 最近 20 根动量归零
         hourly = [100 + i * 0.5 for i in range(60)]
         self.assertIsNone(A.sig_hybrid(ctx(hourly, daily), 'long'))
+
+    def test_s1_long_only_when_short_disabled(self):
+        up_d = [100 + i * 2 for i in range(30)]
+        up_h = [100 + i * 0.5 for i in range(60)]
+        down_d = [200 - i * 4 for i in range(30)]
+        down_h = [200 - i for i in range(60)]
+        with mock.patch.object(A, 'S1_SHORT_OK', False):
+            self.assertEqual(A.sig_hybrid(ctx(up_h, up_d), None), 'long')
+            self.assertIsNone(A.sig_hybrid(ctx(down_h, down_d), None))
+            # 关闭后已有空单也离场（返回 None），不再续持
+            self.assertIsNone(A.sig_hybrid(ctx(down_h, down_d), 'short'))
+
+    def test_s1_short_restored_by_flag(self):
+        down_d = [200 - i * 4 for i in range(30)]
+        down_h = [200 - i for i in range(60)]
+        with mock.patch.object(A, 'S1_SHORT_OK', True):
+            self.assertEqual(A.sig_hybrid(ctx(down_h, down_d), None), 'short')
 
     def test_s2_long_only_above_momentum_and_sma50(self):
         up = [100 + i for i in range(60)]          # +50% 动量、站上 SMA50
@@ -123,6 +141,50 @@ class TestBookkeeping(unittest.TestCase):
         self.assertAlmostEqual(s['S1']['pnl_usd'], 3.0)
         self.assertEqual(s['S5']['win_rate'], 100.0)
 
+    def test_shadow_ledger_keeps_separate_book(self):
+        # S3 影子账：只写 shadow_trades，不进主账本、不影响主账户统计
+        st = {'real_pos': {}, 'trades': [{'strategy': 'S1', 'pnl_usd': 1.0}],
+              'shadow_trades': [{'strategy': 'S3', 'pnl_usd': 2.0, 'shadow': True},
+                                {'strategy': 'S3', 'pnl_usd': -1.0, 'shadow': True}]}
+        s = A.stats_of(st)
+        self.assertTrue(s['S3']['shadow'])
+        self.assertEqual(s['S3']['trades'], 2)
+        self.assertAlmostEqual(s['S3']['pnl_usd'], 1.0)
+        self.assertEqual(s['S3']['weight'], 0.0)
+        self.assertAlmostEqual(s['S3']['size_weight'], 0.05)
+        # 影子盈亏按 5% 份额折算收益率：1 / (100 * 0.05) = 20%
+        self.assertAlmostEqual(s['S3']['pnl_pct'], 20.0)
+        self.assertEqual(s['S1']['trades'], 1)
+
+    def test_shadow_decide_opens_and_closes_locally(self):
+        st = {}
+        up = [100 + i for i in range(60)]
+        ctxs = {'AMZN': ctx(up)}
+        opened = A.shadow_decide(st, ctxs, {'AMZN': 160.0})
+        self.assertEqual(opened, 1)
+        pos = st['shadow_pos'][A.sym_of('AMZN')]
+        self.assertEqual(pos['strategy'], 'S3')
+        self.assertTrue(pos['shadow'])
+        self.assertNotIn('AMZN', st.get('real_pos') or {})
+        self.assertNotIn(A.sym_of('AMZN'), st.get('real_pos') or {})
+        # 均线翻空 → 影子平仓，落一笔 shadow_trade
+        down = list(reversed(up))
+        A.shadow_decide(st, {'AMZN': ctx(down)}, {'AMZN': 100.0})
+        self.assertNotIn(A.sym_of('AMZN'), st['shadow_pos'])
+        self.assertEqual(len(st['shadow_trades']), 1)
+        self.assertTrue(st['shadow_trades'][0]['shadow'])
+
+    def test_record_skip_dedupes_within_window(self):
+        st = {}
+        A.record_skip(st, 'S4', 'AMZN', '名义 5.4U < 门槛 5U')
+        A.record_skip(st, 'S4', 'AMZN', '名义 5.4U < 门槛 5U')
+        self.assertEqual(len(st['skips']), 1)
+        A.record_skip(st, 'S4', 'COIN', '名义 5.4U < 门槛 5U')
+        self.assertEqual(len(st['skips']), 2)
+        info = A.skips_info(st)
+        self.assertEqual(info['total'], 2)
+        self.assertEqual(info['byReason'][0]['n'], 2)
+
 
 class FakeEx:
     def __init__(self, positions=None, px=100.0):
@@ -135,6 +197,9 @@ class FakeEx:
 
     def fetch_ticker(self, sym):
         return {'last': self._px}
+
+    def fetch_tickers(self, syms=None):
+        return {}
 
     def set_leverage(self, n, sym):
         pass
@@ -299,6 +364,187 @@ class TestCircuitBreaker(unittest.TestCase):
              mock.patch.object(A.time, 'sleep', lambda *a, **k: None):
             A.decide(ex, st, dry=True, echo_progress=False)
         self.assertEqual(calls['n'], len(A.SYMBOLS))
+
+
+class TestLossBreaker(unittest.TestCase):
+    """账户级连亏熔断：连续 N 笔平仓亏损停开仓 H 小时，win 清零，不追溯启用前历史。"""
+
+    def _st(self, pnls, reset=0, now=10_000_000.0):
+        return {'real_pos': {}, 'last_exit': {}, 'log': [], 'cb': {'resume_ts': reset},
+                'trades': [{'pnl_usd': p, 'ts_out': now - 100 + i} for i, p in enumerate(pnls)]}
+
+    def test_trailing_losses_counts_until_win(self):
+        now = 10_000_000.0
+        self.assertEqual(A.trailing_losses(self._st([1, -1, -1], reset=now - 1000, now=now)), 2)
+        self.assertEqual(A.trailing_losses(self._st([-1, -1, -1], reset=now - 1000, now=now)), 3)
+        self.assertEqual(A.trailing_losses(self._st([-1, 0.5], reset=now - 1000, now=now)), 0)
+
+    def test_three_losses_halt_for_six_hours(self):
+        now = 10_000_000.0
+        st = self._st([-1, -1, -1], reset=now - 1000, now=now)
+        blocked, why = A.breaker_blocked(st, now)
+        self.assertTrue(blocked)
+        self.assertIn('连亏', why)
+        self.assertAlmostEqual(st['cb']['halt_until'], now + 6 * 3600)
+        self.assertTrue(A.breaker_blocked(st, now + 60)[0])
+
+    def test_breaker_lifts_after_pause_and_recounts(self):
+        now = 10_000_000.0
+        st = self._st([-1, -1, -1], reset=now - 1000, now=now)
+        A.breaker_blocked(st, now)
+        self.assertFalse(A.breaker_blocked(st, now + 6 * 3600 + 1)[0])
+        # 解除后旧亏损不再计数；再亏一笔 = 1 笔，未到阈值
+        st['trades'].append({'pnl_usd': -1, 'ts_out': now + 6 * 3600 + 10})
+        self.assertEqual(A.trailing_losses(st), 1)
+        self.assertFalse(A.breaker_blocked(st, now + 6 * 3600 + 20)[0])
+
+    def test_does_not_retroactively_halt_on_old_history(self):
+        now = 10_000_000.0
+        st = {'real_pos': {}, 'last_exit': {}, 'log': [],
+              'trades': [{'pnl_usd': -1, 'ts_out': now - 500 + i} for i in range(4)]}
+        blocked, _ = A.breaker_blocked(st, now)
+        self.assertFalse(blocked)
+        self.assertEqual(st['cb']['resume_ts'], now)
+
+    def test_paper_decide_skips_opens_while_halted(self):
+        now = time.time()
+        st = {'real_pos': {}, 'last_exit': {}, 'log': [],
+              'trades': [{'pnl_usd': -1, 'ts_out': 1000} for _ in range(3)],
+              'cb': {'halt_until': now + 3600, 'resume_ts': 0}}
+        up = ctx([100 + i * 0.5 for i in range(60)], [100 + i * 2 for i in range(40)])
+        with mock.patch.object(A, 'fetch_ctx', lambda ex, n: up), \
+             mock.patch.object(A, 'save_state', lambda st: None):
+            opened = A.paper_decide(FakeEx(), st, echo_progress=False)
+        self.assertEqual(opened, 0)
+        self.assertEqual(st['real_pos'], {})
+
+    def test_paper_decide_still_opens_below_threshold(self):
+        st = {'real_pos': {}, 'last_exit': {}, 'log': [],
+              'trades': [{'pnl_usd': -1, 'ts_out': 1000}], 'cb': {'resume_ts': 0}}
+        up = ctx([100 + i * 0.5 for i in range(60)], [100 + i * 2 for i in range(40)])
+        with mock.patch.object(A, 'fetch_ctx', lambda ex, n: up), \
+             mock.patch.object(A, 'save_state', lambda st: None):
+            opened = A.paper_decide(FakeEx(), st, echo_progress=False)
+        self.assertGreater(opened, 0)
+
+
+class FakeLiveEx:
+    """实盘前置闸门用的只读交易所替身。"""
+
+    def __init__(self, avail=200.0, dual=False, multi=False, withdraw=False,
+                 positions=None, fail=None, assets=None, ip_restrict=True):
+        self.avail, self.dual, self.multi = avail, dual, multi
+        self.withdraw, self.positions, self.fail = withdraw, positions or [], fail
+        self.assets = assets or [{'asset': 'USDT', 'walletBalance': str(avail)}]
+        self.ip_restrict = ip_restrict
+        self.calls = []
+
+    def fapiPrivateV2GetAccount(self):
+        self.calls.append('account')
+        if self.fail:
+            raise RuntimeError(self.fail)
+        return {'availableBalance': str(self.avail), 'totalWalletBalance': str(self.avail),
+                'totalUnrealizedProfit': '0', 'canWithdraw': self.withdraw,
+                'positions': self.positions, 'assets': self.assets,
+                'multiAssetsMargin': self.multi}
+
+    def fapiPrivateGetPositionSideDual(self):
+        self.calls.append('dual')
+        return {'dualSidePosition': self.dual}
+
+    def fapiPrivateGetMultiAssetsMargin(self):
+        self.calls.append('multi')
+        return {'multiAssetsMargin': self.multi}
+
+    def sapiGetAccountApiRestrictions(self):
+        self.calls.append('keyinfo')
+        return {'enableWithdrawals': self.withdraw, 'ipRestrict': self.ip_restrict,
+                'enableFutures': True, 'enableReading': True}
+
+
+class TestLivePreflight(unittest.TestCase):
+    """账户配置与引擎假设不符时拒绝进入交易循环（2026-12-22 实测：key 能通、
+    IP 白名单也放行，但账户是双向持仓 + 多资产保证金，下单必被 -4061 拒）。"""
+
+    def test_clean_account_passes(self):
+        probs, warns, snap = A.live_preflight(FakeLiveEx(avail=200))
+        self.assertEqual(probs, [])
+        self.assertEqual(warns, [])
+        self.assertFalse(snap['hedgeMode'])
+        self.assertIn('marginNeeded', snap)
+
+    def test_hedge_mode_blocks(self):
+        probs, _, snap = A.live_preflight(FakeLiveEx(avail=200, dual=True))
+        self.assertTrue(any('-4061' in p for p in probs))
+        self.assertTrue(snap['hedgeMode'])
+
+    def test_multi_asset_with_non_usdt_collateral_blocks(self):
+        probs, _, _ = A.live_preflight(FakeLiveEx(
+            avail=200, multi=True,
+            assets=[{'asset': 'USDT', 'walletBalance': '190'},
+                    {'asset': 'BNB', 'walletBalance': '10'}]))
+        self.assertTrue(any('多资产' in p for p in probs))
+
+    def test_multi_asset_usdt_only_warns(self):
+        # 纯 USDT 时多资产模式按单一保证金算等价：只提醒，不阻断
+        probs, warns, _ = A.live_preflight(FakeLiveEx(avail=200, multi=True))
+        self.assertEqual(probs, [])
+        self.assertTrue(any('多资产' in w for w in warns))
+
+    def test_insufficient_margin_blocks(self):
+        probs, _, snap = A.live_preflight(FakeLiveEx(avail=20))
+        self.assertTrue(any('可用保证金' in p for p in probs))
+        self.assertLess(snap['availableBalance'], snap['marginNeeded'])
+
+    def test_withdraw_permission_warns_only(self):
+        probs, warns, _ = A.live_preflight(FakeLiveEx(avail=200, withdraw=True))
+        self.assertEqual(probs, [])
+        self.assertTrue(any('提现' in w for w in warns))
+
+    def test_account_can_withdraw_but_key_cannot_is_not_a_warning(self):
+        # canWithdraw 是账户属性，不代表 key 有提现权；key 用 apiRestrictions 判定
+        ex = FakeLiveEx(avail=200, withdraw=False)
+        ex.fapiPrivateV2GetAccount = lambda: {'availableBalance': '200', 'totalWalletBalance': '200',
+                                              'totalUnrealizedProfit': '0', 'canWithdraw': True,
+                                              'positions': [], 'assets': [], 'multiAssetsMargin': False}
+        probs, warns, snap = A.live_preflight(ex)
+        self.assertEqual(probs, [])
+        self.assertFalse(snap['keyWithdrawals'])
+        self.assertFalse(any('提现' in w for w in warns))
+
+    def test_no_ip_restrict_warns(self):
+        _, warns, snap = A.live_preflight(FakeLiveEx(avail=200, ip_restrict=False))
+        self.assertFalse(snap['keyIpRestrict'])
+        self.assertTrue(any('IP 白名单' in w for w in warns))
+
+    def test_foreign_positions_warn_only(self):
+        probs, warns, snap = A.live_preflight(
+            FakeLiveEx(avail=200, positions=[{'symbol': 'ANTUSDT', 'positionAmt': '-0.25'}]))
+        self.assertEqual(probs, [])
+        self.assertEqual(snap['foreignPositions'], ['ANTUSDT -0.25'])
+        self.assertTrue(any('池外持仓' in w for w in warns))
+
+    def test_read_failure_blocks(self):
+        probs, _, _ = A.live_preflight(FakeLiveEx(fail='Invalid API-key'))
+        self.assertTrue(probs and 'Invalid API-key' in probs[0])
+
+    def test_start_equity_above_wallet_blocks(self):
+        # ARENA_START=100 但账户只有 43U → 仓位放大约 2.3 倍
+        probs, _, snap = A.live_preflight(FakeLiveEx(avail=43.41))
+        self.assertTrue(any('放大' in p for p in probs))
+        self.assertAlmostEqual(snap['equityRatio'], 2.30, places=2)
+
+    def test_start_equity_matching_wallet_passes(self):
+        with mock.patch.object(A, 'START_EQUITY', 43.0):
+            probs, warns, _ = A.live_preflight(FakeLiveEx(avail=43.41))
+        self.assertEqual(probs, [])
+        self.assertFalse(any('资金利用率' in w for w in warns))
+
+    def test_start_equity_far_below_wallet_warns(self):
+        with mock.patch.object(A, 'START_EQUITY', 20.0):
+            probs, warns, _ = A.live_preflight(FakeLiveEx(avail=200))
+        self.assertEqual(probs, [])
+        self.assertTrue(any('资金利用率' in w for w in warns))
 
 
 if __name__ == '__main__':

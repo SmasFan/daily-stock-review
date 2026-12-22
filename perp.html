@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>全天候双向合约盘 · 币安</title>
+<title>全天候双向盘 · 币安永续</title>
 <style>
   html, body { margin:0; padding:0; }
   body { background:#f2f3f5; color:#16181d; font:12px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif; }
@@ -55,7 +55,7 @@
 <link rel="stylesheet" href="assets/css/smasfx.css?v=2">
 <script src="assets/js/smasfx-nav.js?v=3"></script>
 </head>
-<body data-dsr-title="币安 · 全天候盘" data-dsr-sub="主网公开行情 · 影子模拟 · 60s 刷新" data-dsr-active="binance">
+<body data-dsr-title="币安 · 全天候双向盘" data-dsr-sub="主网 USD-M 永续 · 实盘运行 · 60s 刷新" data-dsr-active="binance">
 <div class="wrap" id="wrap"><div class="notice">数据加载中…</div></div>
 <script>
 if (window.self !== window.top) document.body.classList.add('embed');
@@ -135,7 +135,7 @@ function render(){
           </div>
         </div>
         <div class="panel">
-          <h2>风控与运行口径 <span class="n">影子模拟</span></h2>
+          <h2>风控与运行口径 <span class="n">${d.live ? '实盘' : '影子模拟'}</span></h2>
           <table><tbody>
             <tr><td style="color:#6b7280">交易时段</td><td>7×24，无开盘/休市闸门；${esc(sess)}</td></tr>
             <tr><td style="color:#6b7280">方向</td><td>做多 / 做空双向，信号反转即平</td></tr>
@@ -143,7 +143,7 @@ function render(){
             <tr><td style="color:#6b7280">止损 / 止盈</td><td>-${f(a.sl_pct*100,0)}% / +${f(a.tp_pct*100,0)}%（方向镜像）</td></tr>
             <tr><td style="color:#6b7280">信号</td><td>${esc(a.tf)} K 线 ${a.mom_n} 根动量，阈值 ±${f(a.mom_th*100,1)}%</td></tr>
             <tr><td style="color:#6b7280">数据源</td><td>主网公开 K 线（fapi.binance.com），无需 API Key</td></tr>
-            <tr><td style="color:#6b7280">真实下单</td><td><b>不接</b>。Demo 测试网不开放中国合约；主网真实资金需另行确认。</td></tr>
+            <tr><td style="color:#6b7280">真实下单</td><td>${d.live ? '<b>已接入主网</b>：市价单开平 + 服务器端 reduceOnly 止损（引擎挂了也止损）' : '<b>不接</b>。影子记账，仅主网公开行情。'}</td></tr>
           </tbody></table>
         </div>
         <div class="panel">

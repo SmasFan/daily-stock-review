@@ -132,8 +132,8 @@
     </a>`);
   cards.push(`
     <a class="entry-card" href="binance.html">
-      <div class="e-icon">${RV.ui.icon('chart-line')}</div><h3>币安 · 竞技场 &amp; 全天候盘</h3>
-      <p>币安 TradFi 永续纸面模拟：6 策略竞技场 + 全天候双向盘，主网公开行情，策略与页面统一入口</p>
+      <div class="e-icon">${RV.ui.icon('chart-line')}</div><h3>币安 · 多策略竞技场 &amp; 全天候双向盘</h3>
+      <p>币安永续：5 策略竞技场（纸面，含 S3 影子账）+ 全天候双向盘（已接实盘，见「实盘记录」），策略与页面统一入口</p>
       ${bnArena ? `<div class="e-stat">${RV.ui.icon('chart-line', 'fa-xs')} 权益 ${RV.fmt.num(bnArena.equity, 2)}U · 收益 ${RV.fmt.pct(bnArena.returnPct)} · 持仓 ${(bnArena.positions || []).length} 笔 · ${bnArena.paper ? 'PAPER 模拟' : (bnArena.mode || '')}</div>` : ''}
     </a>`);
   cards.push(`
