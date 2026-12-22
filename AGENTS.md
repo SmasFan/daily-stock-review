@@ -1,5 +1,14 @@
 # 项目指令
 
+## 30 秒速览（先读这段，再决定读哪里）
+- **是什么**：A股复盘/推荐/持仓 + 红利池与美股模拟盘 + 币安永续 bot（纸面与实盘）+ 静态网页看板。
+- **入口**：`run_review.py --mode all`（复盘/推荐/机构/策略/持仓/期货）；单模块如 `python3 sim_dividend.py --plan`。
+- **币安 bot**：`binance-llm-bot/` — `arena_engine.py` 多策略竞技场、`perp_sim.py` 全天候双向盘（纸面）、`short15m_paper.py` 15分钟短线、`rsi2_paper.py` RSI2反转、`perp_live.py` 永续实盘、`watchdog.py` 守护。
+- **页面**：`index.html`、`watchlist.html`、`binance.html`、`perp.html`、`perp_live.html`、`dsrbar_card.html`（顶栏卡片）。数据由 Python 写 `data/*.json`，前端只读。
+- **测试**：`python3 -m unittest discover -s tests`；币安侧 `python3 -m pytest binance-llm-bot/tests`（或 unittest）。改完必跑对应子集。
+- **铁律**：`data/`、`state*.json`、`*.log`、`.env*`、回测 CSV 一律不入库；改红利/模拟盘/币安数据口径时必须同步 `dsrbar_card.html` 并重启 `/Applications/DSR Bar.app`（只重启不重编译）。
+- **坑**：本工作区是 git 仓库，推送走 `~/.local/bin/dsr-publish "提交信息"`；页面禁止缓存，改完刷新即生效。
+
 ## 推送规则（重要）
 - **GitHub 只放代码与业务逻辑，不放实际数据**（用户 2026-11-11 明确要求）：`data/`、`holdings.json`、`state*.json`、`*.log`、回测 CSV、分享 zip、`reviews/` 一律不入库，`.gitignore` 已覆盖。
 - 上传方式：`~/.local/bin/dsr-publish "提交信息"`。工作区 `/Users/smas/code/daily-stock-review` 不是 git 仓库，镜像在 `~/code/daily-stock-review-git`；脚本会自动排除密钥/数据、做敏感扫描、commit 并 push。
