@@ -236,6 +236,7 @@ def task_simscan():
         return
     run("模拟盘巡检", ["sim_live.py", "--intraday"], 240, optional=True)
     run("红利池巡检", ["sim_dividend.py", "--intraday"], 240, optional=True)
+    run("红利杠杆组合巡检", ["sim_dividend_lev.py", "--intraday"], 120, optional=True)
     run("冲刺盘巡检", ["sim_sprint.py", "--scan"], 120, optional=True)
 
 
