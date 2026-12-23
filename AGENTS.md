@@ -152,3 +152,7 @@
 - 融资实现：`rebalance()` 允许现金为负（融资负债），可买额度 = `剩余融资额度(max_gross-当前市值) + max(0,现金)`；`daily_carry()` 对 gross>1 部分计 5%、闲置现金计 1%。**坑：早期版本把买入上限写成现金余额，导致现金不能为负，130% 永远买不到 100% 以上，回放只有 +109%/仓位 117%。**
 - 接入：`scripts/sim_intraday_scan.sh` 与 `scripts/mac/dsr.py task_simscan()` 都加了 `sim_dividend_lev.py --intraday`；巡检发现账本无历史曲线会自动 `replay()` 自愈。`dsrbar_card.html` 红利 tab **顶部**显示「130% 杠杆组合」净值/累计/今日/仓位/融资+三只持仓（数据源 `data/sim_dividend_lev.json`）。改完重启 DSR Bar（`launchctl kickstart -k gui/$(id -u)/com.smas.dsr.dsrbar`）。
 - 坑：`fetch_daily_kline_long(use_cache=True)` 的旧缓存可能落后很多（515080 曾读到 1.125，实际 1.567），重建账本前先确认缓存新鲜或 `use_cache=False`；Chrome headless `--window-size=380` 实际视口最小 500，验证 380 popover 布局要用 CDP `Emulation.setDeviceMetricsOverride`；卡片 `renderDiv()` 的 `shares` 变量与 `renderDivLev()` 的同名变量别误删，删错会让整个 `render()` 抛 ReferenceError、新块停在「未启动」。
+## 焚决（2026-12-23 用户命名）
+- 「红利低波 130% 杠杆组合」正式名称统一改为 **焚决**。展示层（`sim_dividend_lev.html`、`sim_dividend.html`、`dsrbar_card.html`、PulseBar `web/card.html`）不再出现旧名；账本字段 `data/sim_dividend_lev.json:meta.label` 也为「焚决」。
+- 三处必须同步：daily-stock-review 页面 / DSR Bar 顶栏卡片 / PulseBar 8766 `#bots` 与 `#sims`。只改一处会导致用户找不到或名字不一致。
+- 独立复核结论：恒定 130% 满仓规则可复刻图的收益（2021-01-04~2026-12-23 +136.3%），但图指标（MDD -12.8%、Sharpe 1.45、平均仓位 58%、期末 39%）无法由该规则推出；图里必有未披露的择时/降仓或非日度采样。不要把图口径当成本机回测口径。

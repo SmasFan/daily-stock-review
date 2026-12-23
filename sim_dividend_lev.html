@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>红利低波 130% 杠杆组合 · 模拟</title>
+<title>焚决 · 130% 杠杆红利组合</title>
 <link rel="stylesheet" href="assets/css/common.css?v=4">
 <link rel="stylesheet" href="assets/css/smasfx.css?v=2">
 <script src="assets/js/common.js?v=4"></script>
@@ -128,7 +128,7 @@ function render(){
     return `<span class="chip">${p.name}<b class="${Number.isFinite(d)?cls(d):''}">${Number.isFinite(d)?pct(d):'—'}</b><i style="font-style:normal;opacity:.62;margin-left:5px">浮盈 ${pct(gg)}</i></span>`
   }).join('');
   $('#content').innerHTML=`
-  <div class="ps"><span class="lbl">红利策略</span><a class="ps-btn" href="sim_dividend.html">红利回踩·长持</a><button class="ps-btn on">130% 杠杆三 ETF</button><span class="upd">账本 ${S.meta.updated||''} · 每 60 秒刷新</span></div>
+  <div class="ps"><span class="lbl">红利策略</span><a class="ps-btn" href="sim_dividend.html">红利回踩·长持</a><button class="ps-btn on">焚决</button><span class="upd">账本 ${S.meta.updated||''} · 每 60 秒刷新</span></div>
   <div class="hero">
     <div><div class="lab">账户总金额 · 初始本金 ${money(S.meta.start_cash)}</div><div class="big">${money(eq)}</div><div class="sub">累计 <b class="${cls(cum)}">${pct(cum)}</b> · ${S.cash<0?'融资 '+money(-S.cash):'现金 '+money(S.cash)} · 持仓市值 ${money(posVal())}</div></div>
     <div><div class="lab">今日收益</div><div class="big ${cls(tr)}">${pct(tr)}</div><div class="sub">上一净值点 ${curve().length>1?money(curve().at(-2).equity):'—'} · 净值点 ${curve().length}</div></div>
@@ -177,7 +177,7 @@ function drawChart(){
       lineStyle:{width:1.6,color:'#b8860b'},areaStyle:{color:'rgba(184,134,11,.07)'}}]});
 }
 async function init(){
-  $('#app').innerHTML=RV.ui.header('红利低波 130% 杠杆组合','三只红利 ETF 各 1/3 · 总仓位 130% · 每日 14:50 再平衡','divsim','');
+  $('#app').innerHTML=RV.ui.header('焚决','三只红利 ETF 各 1/3 · 总仓位 130% · 每日 14:50 再平衡','divsim','');
   RV.ui.initSidebar?.();
   await load();
   setInterval(load,60000);

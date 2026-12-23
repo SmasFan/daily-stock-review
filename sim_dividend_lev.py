@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""红利低波 · 130% 杠杆三 ETF 组合（复刻用户 2026-12-23 提供的回测图）。
+"""焚决 · 130% 杠杆红利三 ETF 组合（复刻用户 2026-12-23 提供的回测图）。
 
 规则（与图底部说明逐条对应）：
   · 标的：515080 中证红利ETF招商 / 515450 红利低波50ETF南方 / 512890 红利低波ETF华泰柏瑞
@@ -94,7 +94,7 @@ def new_state():
     return {
         "meta": {
             "created": now_ts(), "updated": now_ts(),
-            "label": "红利低波 130% 杠杆组合",
+            "label": "焚决",
             "start_cash": START_CASH,
             "target_gross": TARGET_GROSS, "per_et_cap": PER_ET_CAP,
             "fin_rate": FIN_RATE, "cash_rate": CASH_RATE, "fee": FEE,
@@ -407,7 +407,7 @@ def status(st):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="红利低波 130% 杠杆组合")
+    ap = argparse.ArgumentParser(description="焚决 · 130% 杠杆红利三 ETF 组合")
     ap.add_argument("--backtest", action="store_true")
     ap.add_argument("--init", action="store_true")
     ap.add_argument("--replay", action="store_true")
