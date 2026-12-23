@@ -143,3 +143,12 @@
 - `binance-llm-bot/live_check.py`：独立只读自检（`python3 live_check.py`，退出码 0=通过），构建带 key 的 exchange 跑同一个 `live_preflight`，不需要动 `ARENA_MODE`。
 - 权益一致性：`equityRatio = ARENA_START / totalWalletBalance`，>1.15 阻断（仓位按虚高本金放大）、<0.5 提醒（资金利用率低）。
 - 满仓名义口径（易算错）：`sum(START*weight/max_pos*LEV*risk)` = START×1.25，即 100U 本金满仓 125U 名义、保证金 25U；不是 437U。
+
+## 红利低波 130% 杠杆三 ETF 组合（2026-12-23）
+- 来源：用户 2026-12-23 发来的回测图「130% 杠杆三策略组合 vs 中证红利+红利低波50 50/50 指数（融资 5%，2021-01 至 2026-11）」。图口径：杠杆 +130.6%/年化 15.26%/MDD -12.8%/Sharpe 1.45；无杠杆 +95.8%/12.10%/-9.9%/1.50；50/50 指数 +75.7%/10.06%/-17.0%/0.72；超额 +54.9pp。
+- 规则（图底部小字）：**515080 中证红利ETF招商 / 515450 红利低波50ETF南方 / 512890 红利低波ETF华泰柏瑞各 1/3**；日度再平衡；单只上限 130%（占总权益 43.3%）；仓位 >100% 部分按 5% 年化计融资利息，闲置现金 1%；回测不计费用，模拟盘按单边 0.08%。
+- 实现：`sim_dividend_lev.py`（账本 `data/sim_dividend_lev.json`，页面 `sim_dividend_lev.html`，与 `sim_dividend.html` 顶部互链）。`--backtest` 本机复刻、`--init --replay` 从 2021-01-04 逐日回放、`--intraday` 交易日 14:50 后日度再平衡、`--status`。
+- 本机回测（2021-01-04~2026-12-23，1447 个交易日，日度口径）：杠杆 **+136.3%/年化 16.17%/MDD -24.9%/Sharpe 0.74**；无杠杆 +108.1%/13.63%/-19.1%/0.77；50/50 ETF 等权代理 +117.5%/14.50%/-20.8%/0.78。累计与图吻合，**MDD 明显更深、Sharpe 低很多**：图应有未披露的降仓/择时，或回撤按月度采样、Sharpe 非日度口径。页面把「图口径」与「本机复刻」并列展示，不混用；以本机日度口径做风险预期。
+- 融资实现：`rebalance()` 允许现金为负（融资负债），可买额度 = `剩余融资额度(max_gross-当前市值) + max(0,现金)`；`daily_carry()` 对 gross>1 部分计 5%、闲置现金计 1%。**坑：早期版本把买入上限写成现金余额，导致现金不能为负，130% 永远买不到 100% 以上，回放只有 +109%/仓位 117%。**
+- 接入：`scripts/sim_intraday_scan.sh` 与 `scripts/mac/dsr.py task_simscan()` 都加了 `sim_dividend_lev.py --intraday`；巡检发现账本无历史曲线会自动 `replay()` 自愈。`dsrbar_card.html` 红利 tab **顶部**显示「130% 杠杆组合」净值/累计/今日/仓位/融资+三只持仓（数据源 `data/sim_dividend_lev.json`）。改完重启 DSR Bar（`launchctl kickstart -k gui/$(id -u)/com.smas.dsr.dsrbar`）。
+- 坑：`fetch_daily_kline_long(use_cache=True)` 的旧缓存可能落后很多（515080 曾读到 1.125，实际 1.567），重建账本前先确认缓存新鲜或 `use_cache=False`；Chrome headless `--window-size=380` 实际视口最小 500，验证 380 popover 布局要用 CDP `Emulation.setDeviceMetricsOverride`；卡片 `renderDiv()` 的 `shares` 变量与 `renderDivLev()` 的同名变量别误删，删错会让整个 `render()` 抛 ReferenceError、新块停在「未启动」。
