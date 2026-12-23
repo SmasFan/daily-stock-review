@@ -125,7 +125,7 @@ function render(){
   }).join('');
   const R=S.meta.rule||{};
   $('#content').innerHTML=`
-  <div class="ps"><span class="lbl">红利策略</span><button class="ps-btn on">${S.meta.label||'红利回踩·长持'}</button><a class="ps-btn" href="sim_dividend_lev.html">130% 杠杆三 ETF</a><span class="upd">账本 ${S.meta.updated||''} · 每 60 秒刷新</span></div>
+  <div class="ps"><span class="lbl">红利策略</span><button class="ps-btn on">${S.meta.label||'红利回踩·长持'}</button><a class="ps-btn" href="sim_dividend_lev.html">焚决</a><span class="upd">账本 ${S.meta.updated||''} · 每 60 秒刷新</span></div>
   <div class="hero">
     <div><div class="lab">账户总金额 · 初始本金 ${money(S.meta.start_cash)}</div><div class="big">${money(eq)}</div><div class="sub">累计 <b class="${cls(cum)}">${pct(cum)}</b> · 现金 ${money(S.cash)} · 持仓市值 ${money(posVal())}</div></div>
     <div><div class="lab">今日收益</div><div class="big ${cls(tr)}">${pct(tr)}</div><div class="sub">持仓当日涨幅均值 <b class="${dayAvg===null?'':cls(dayAvg)}">${dayAvg===null?'—':pct(dayAvg)}</b> · 上一净值点 ${curve().length>1?money(curve().at(-2).equity):'—'}</div></div>
