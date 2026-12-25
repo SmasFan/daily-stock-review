@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""5 万模拟炒股 · 三种策略 · 过去两个月回放（沙盒）。
+"""2 万模拟炒股 · 三种策略 · 过去两个月回放（沙盒）。
 
 与每日复盘同口径分析（analyzer.analyze_stock + idx 无前视），逐交易日回放：
   1. 每交易日收盘后对全股票池算信号（只用截至当日数据）
@@ -26,7 +26,8 @@ from src import data_provider as dp
 DATA_DIR = os.path.join(BASE_DIR, "data")
 CACHE_DIR = os.path.join(DATA_DIR, "cache")
 
-CASH_START = 50000.0
+from sim_live import ACCOUNTS as LIVE_ACCOUNTS, CASH_START
+from historical_cache import load_cached_kline
 
 # 候选池：真股票（覆盖化工/化肥/券商银行/科技/资源军工消费）
 POOL = {
@@ -44,7 +45,7 @@ POOL = {
 STRATEGIES = {
     "aggressive": {
         "label": "激进", "tagline": "高仓位追逐强势 · 移动止盈让利润奔跑 · 容忍回撤博弹性",
-        "max_pos": 6, "pos_frac": 0.22, "cash_reserve": 0.06,
+        "max_pos": 5, "pos_frac": 0.22, "cash_reserve": 0.05,
         "min_score": 66,          # 门槛低
         "allow_trends": ("强势多头", "多头排列"),
         "max_bias5": 6.0,         # 允许较高乖离（追强）
@@ -52,12 +53,12 @@ STRATEGIES = {
         "overheat_block": False,  # 过热不挡（激进可追）
         "stop_mode": "atr",       # 只用 ATR 宽止损
         "trail_pct": 0.10,        # 峰值回撤 10% 移动止盈
-        "tp_pct": None,           # 无固定止盈，靠移动
+        "tp_pct": 0.20,           # 固定止盈与移动止盈并行
         "breakeven_at": None,     # 不保本
         "cooldown_days": 0,
         "gap_max_buy": 3.0, "gap_min_buy": -3.5,
         "ma10_trail": None,
-        "logic": "激进策略：只做强势多头/多头排列，信号门槛低（≥66分），最多6仓每仓22%，普涨过热不回避、弱市靠大盘多头闸门空仓。ATR宽止损+峰值回落移动止盈吃主升。"
+        "logic": "激进策略：只做强势多头/多头排列，信号门槛低（≥66分），最多5仓每仓22%，普涨过热不回避、弱市靠大盘多头闸门空仓。ATR宽止损+峰值回落移动止盈吃主升。"
                  "但前提是上证处于多头结构（强势多头/多头排列，或弱势多头且≥60分）——大盘走多才敢重仓，弱市空仓等待。"
                  "止损用 ATR 宽止损避免被洗，止盈用「峰值涨超8%后回落10%」移动止盈让利润奔跑。"
                  "代价是回撤大（本期约-8%）、单笔亏得多；适合趋势明确的上行市。",
@@ -78,30 +79,37 @@ STRATEGIES = {
         "gap_max_buy": 2.0, "gap_min_buy": -3.0,
         "ma10_trail": None,
         "logic": "稳健策略：信号门槛中等（≥68分）且只做多头排列。每仓18%最多5仓，保留10%现金。"
-                 "普涨过热日（广度≥65%）不追新、大盘空头不进场。止损=A TR宽止损+破MA20且单日跌超3%双确认，"
+                 "普涨过热日（广度≥65%）不追新、大盘空头不进场。止损=ATR宽止损+破MA20且单日跌超3%双确认，"
                  "避免洗盘误杀；单票浮盈+15%落袋。目标：控制回撤的同时吃到主要趋势，攻守平衡。",
     },
     "disciplined": {
-        "label": "严守纪律", "tagline": "只买最强 · 保本优先 · 破MA10即走 · 高胜率低回撤",
+        "label": "严守纪律", "tagline": "只买最强 · 保本优先 · ATR 止损 · 高胜率低回撤",
         "max_pos": 4, "pos_frac": 0.14, "cash_reserve": 0.16,
-        "min_score": 78,          # 门槛极高：只做最强
+        "min_score": 76,          # 门槛极高：只做最强
         "allow_trends": ("强势多头", "多头排列"),
         "max_bias5": 3.0,         # 不追高，只在回踩均线附近买
         "market_allow": lambda s, sc, br, ts: s not in ("sell", "reduce") and ((sc or 0) >= 55 or br > 0.4),
         "overheat_block": True,
-        "stop_mode": "ma10",      # 破 MA10 即纪律离场
+        "stop_mode": "atr",      # 破 MA10 即纪律离场
         "trail_pct": None,
         "tp_pct": 0.10,           # +10% 就收
         "breakeven_at": 0.05,     # +5% 后止损抬到成本 → 保本
         "cooldown_days": 10,      # 卖出后 10 日内不重买（防反复割磨损）
         "gap_max_buy": 2.0, "gap_min_buy": -2.5,
         "ma10_trail": 0.97,       # 破MA10还需从峰值回落≥3% 才算破位
-        "logic": "严守纪律策略：只买最强的（≥76分且多头/强势多头），且只在回踩均线附近买（乖离<3%不追高）。"
+        "logic": "严守纪律策略：只买最强的（≥76分且多头/强势多头），等回踩后成交。"
                  "每仓14%最多4仓，保留16%现金。大盘非多头或广度弱不进场。"
-                 "保本铁律：浮盈+5%后止损立即抬到成本价——赚了就不许亏回去；破 MA10 无条件纪律离场。"
+                 "保本铁律：浮盈+5%后止损立即抬到成本价——赚了就不许亏回去；ATR 止损。"
                  "+10%即止盈。目标：胜率优先、几乎不亏本金，宁可少赚绝不大亏。",
     },
 }
+
+for key, config in STRATEGIES.items():
+    live = LIVE_ACCOUNTS[key]
+    config.update({field: live[field] for field in (
+        "max_pos", "cash_reserve", "min_score", "tp_pct", "buy_bias")})
+    config.update(pos_frac=live["budget_frac"], trail_pct=live["trail"],
+                  breakeven_at=live["be_at"], stop_mode="atr_ma" if live["stop_ma"] else "atr")
 
 
 def load_kline(code, count=900):
@@ -143,10 +151,8 @@ def _run_one(cfg_key, klines, dates, date_pos, sh, sh_pos, pool_names,
     trades = []
     daily_notes = []
     hold_log = []    # 每日持仓变化明细: date -> [{code,name,action,shares_after}]
-    cash_curve = []
-
-    def pos_value(px_map):
-        return sum(p["shares"] * px_map.get(c, p["cost"]) for c, p in positions.items())
+    last_prices = {}
+    px_map = {}
 
     for di, day in enumerate(dates):
         # 当日信号
@@ -180,6 +186,24 @@ def _run_one(cfg_key, klines, dates, date_pos, sh, sh_pos, pool_names,
         next_day = dates[di + 1] if di + 1 < len(dates) else None
         day_notes = []
         day_hold_changes = []  # 本日持仓变化（次日生效的记录到下一日？简化：记录交易日期）
+
+        # 当日净值 & 每日收益
+        last_prices.update(px_today)
+        px_map = last_prices
+        eq = cash + sum(p["shares"] * px_map.get(c, p["cost"]) for c, p in positions.items())
+        prev_eq = equity_curve[-1]["equity"] if equity_curve else CASH_START
+        prev_bench = equity_curve[-1]["bench"] if equity_curve and equity_curve[-1].get("bench") else None
+        equity_curve.append({
+            "date": day, "equity": round(eq, 2), "cash": round(cash, 2),
+            "pos_count": len(positions),
+            "daily_return": round((eq / prev_eq - 1) * 100, 3) if prev_eq else 0,
+            "bench": sh_close,
+            "bench_chg": round((sh_close / prev_bench - 1) * 100, 2) if sh_close and prev_bench else None,
+            "holds": [{"code": c, "name": pool_names[c], "shares": p["shares"],
+                        "cost": p["cost"], "px": px_map.get(c, p["cost"])}
+                       for c, p in positions.items()],
+            "day_trades": [t for t in trades if t["date"] == day],
+        })
 
         # ---- 卖出检查（当日收盘 → 次日开盘成交）----
         sell_ops = []
@@ -217,31 +241,9 @@ def _run_one(cfg_key, klines, dates, date_pos, sh, sh_pos, pool_names,
                 elif ma20_s and px <= ma20_s and chg < -3.0:
                     reason.append("破MA20(%s)且当日%+.1f%%" % ("%.2f" % ma20_s, chg))
                     sig_kill = True
-            elif cfg["stop_mode"] == "ma10":
-                ma10 = (sig.ma10 if sig and sig.ma10 else None) or p.get("stop_ma")
-                atr_s = (sig.atr_stop if sig and sig.atr_stop else None) or p.get("atr_stop")
-                be = p.get("be_on")
-                hold_d = di - (dates.index(p["buy_date"]) if p["buy_date"] in dates else di)
-                # 买入初期(≤2天)用 ATR 宽止损防洗；之后才转 MA10 纪律止损
-                if hold_d <= 2:
-                    if atr_s and px <= atr_s:
-                        reason.append("破ATR止损 %.2f" % atr_s)
-                        sig_kill = True
-                    elif be and px <= p["cost"]:
-                        reason.append("保本离场（不亏本金）")
-                        sig_kill = True
-                else:
-                    if be:
-                        if px <= p["cost"]:
-                            reason.append("保本离场（不亏本金）")
-                            sig_kill = True
-                        elif ma10 and px < ma10:
-                            reason.append("破MA10(%.2f)纪律离场" % ma10)
-                            sig_kill = True
-                    else:
-                        if ma10 and px < ma10:
-                            reason.append("破MA10(%.2f)纪律离场" % ma10)
-                            sig_kill = True
+            if p.get("be_on") and px <= p["stop"]:
+                reason.append("保本离场")
+                sig_kill = True
             # 信号转弱（sell/reduce）
             if sig and sig.signal_key in ("sell", "reduce"):
                 reason.append("信号转%s(%s分)" % (sig.signal, sig.score))
@@ -260,7 +262,9 @@ def _run_one(cfg_key, klines, dates, date_pos, sh, sh_pos, pool_names,
                     sig_kill = True
             if sig_kill and reason and next_day:
                 npos = date_pos[code].get(next_day)
-                price = (klines[code]["opens"][npos] if npos is not None else None) or px
+                if npos is None or klines[code]["opens"][npos] <= 0:
+                    continue
+                price = klines[code]["opens"][npos]
                 proceeds = p["shares"] * price
                 fee = proceeds * (fee_rate + stamp_rate)
                 cash += proceeds - fee
@@ -317,18 +321,23 @@ def _run_one(cfg_key, klines, dates, date_pos, sh, sh_pos, pool_names,
                 for sc, code, sig in cands:
                     if len(positions) >= cfg["max_pos"]:
                         break
-                    eq_now = cash + pos_value(px_today)
-                    budget = eq_now * cfg["pos_frac"]
+                    eq_now = equity_curve[-1]["equity"]
+                    available = max(0.0, cash - eq_now * cfg["cash_reserve"])
+                    budget = min(CASH_START * cfg["pos_frac"], available / (1 + fee_rate))
                     if cash < budget * 0.6:
                         break
                     npos = date_pos[code].get(next_day)
                     if npos is None:
                         continue
-                    price = klines[code]["opens"][npos]
+                    k = klines[code]
+                    buy_limit = sig.close * (1 - cfg["buy_bias"])
+                    if k["lows"][npos] > buy_limit:
+                        continue
+                    price = min(k["opens"][npos], buy_limit)
                     if not price or price <= 0:
                         continue
                     # 竞价跳空规则：高开过大不追（等回踩），低开过大说明有变故不接刀
-                    gap = (price / sig.close - 1) * 100 if sig.close else 0.0
+                    gap = (k["opens"][npos] / sig.close - 1) * 100 if sig.close else 0.0
                     g_max = cfg.get("gap_max_buy", 2.0)
                     g_min = cfg.get("gap_min_buy", -3.0)
                     if gap > g_max:
@@ -373,23 +382,6 @@ def _run_one(cfg_key, klines, dates, date_pos, sh, sh_pos, pool_names,
                     day_notes.append("买入 %s：%s %s分 · %s" % (pool_names[code], sig.signal, sig.score, sig.trend_status))
                     day_hold_changes.append({"date": next_day, "code": code, "name": pool_names[code],
                                              "action": "buy", "shares": shares, "price": round(price, 3)})
-        # 当日净值 & 每日收益
-        px_map = px_today
-        eq = cash + sum(p["shares"] * px_map.get(c, p["cost"]) for c, p in positions.items())
-        prev_eq = equity_curve[-1]["equity"] if equity_curve else CASH_START
-        prev_bench = equity_curve[-1]["bench"] if equity_curve and equity_curve[-1].get("bench") else None
-        equity_curve.append({
-            "date": day, "equity": round(eq, 2), "cash": round(cash, 2),
-            "pos_count": len(positions),
-            "daily_return": round((eq / prev_eq - 1) * 100, 3) if prev_eq else 0,
-            "bench": sh_close,
-            "bench_chg": round((sh_close / prev_bench - 1) * 100, 2) if sh_close and prev_bench else None,
-            "holds": [{"code": c, "name": pool_names[c], "shares": p["shares"],
-                        "cost": p["cost"], "px": px_map.get(c, p["cost"])}
-                       for c, p in positions.items()],
-            "day_trades": [t for t in trades if t["date"] == day],
-        })
-        cash_curve.append(round(cash, 2))
         if day_notes or day_hold_changes:
             daily_notes.append({
                 "date": day, "notes": day_notes, "breadth": round(breadth * 100, 1),
@@ -484,15 +476,15 @@ WINDOW_LABELS = {
 }
 
 
-def run_all(start_date="2026-07-01", end_date="2026-09-04"):
+def run_all(start_date="2026-07-01", end_date="2026-09-04", *, cache_dir=None):
     klines, pool_names = {}, {}
     for code, name in POOL.items():
-        k = load_kline(code, count=900)
+        k = load_cached_kline(code, cache_dir, end_date) if cache_dir else load_kline(code, count=900)
         if k and len(k.get("dates") or []) >= 90:
             klines[code] = k
             pool_names[code] = name
-    sh = load_index_kline("sh000001")
-    if not sh or (sh["dates"] and sh["dates"][0] > start_date):
+    sh = load_cached_kline("sh000001", cache_dir, end_date) if cache_dir else load_index_kline("sh000001")
+    if not cache_dir and (not sh or (sh["dates"] and sh["dates"][0] > start_date)):
         sh = dp.fetch_index_kline("sh000001", 900)
     all_dates = set()
     for k in klines.values():
@@ -505,16 +497,20 @@ def run_all(start_date="2026-07-01", end_date="2026-09-04"):
         date_pos[code] = {d: i for i, d in enumerate(k["dates"])}
     sh_pos = {d: i for i, d in enumerate(sh["dates"])} if sh else {}
 
+    if not dates or not klines or (cache_dir and not sh):
+        raise ValueError("回测窗口缺少个股或指数日线")
     results = {}
     for key in STRATEGIES:
         print("[sim] 跑 %s 策略…" % STRATEGIES[key]["label"])
         results[key] = _run_one(key, klines, dates, date_pos, sh, sh_pos,
                                 pool_names, start_date, end_date)
     return {
-        "title": "5万模拟炒股 · 三策略对比",
+        "title": "2万模拟炒股 · 三策略对比",
         "start_date": dates[0], "end_date": dates[-1],
         "start_cash": CASH_START,
         "strategies": results,
+        "coverage": {"requested": len(POOL), "loaded": sorted(klines),
+                     "missing": sorted(POOL.keys() - klines.keys())},
         "generatedAt": time_str(),
     }
 
@@ -638,7 +634,7 @@ def run_windows():
             res["balanced"]["return_pct"], res["disciplined"]["return_pct"],
             res["aggressive"]["return_pct"]))
     full = windows["all"]
-    full["title"] = "5万模拟炒股 · 三策略对比"
+    full["title"] = "2万模拟炒股 · 三策略对比"
     full["start_cash"] = CASH_START
     full["windows"] = {wk: WINDOW_LABELS[wk] for wk, _, _ in WINDOWS}
     full["generatedAt"] = time_str()

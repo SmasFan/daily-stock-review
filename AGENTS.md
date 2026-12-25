@@ -3,7 +3,7 @@
 ## 30 秒速览（先读这段，再决定读哪里）
 - **是什么**：A股复盘/推荐/持仓 + 红利池与美股模拟盘 + 币安永续 bot（纸面与实盘）+ 静态网页看板。
 - **入口**：`run_review.py --mode all`（复盘/推荐/机构/策略/持仓/期货）；单模块如 `python3 sim_dividend.py --plan`。
-- **币安 bot**：`binance-llm-bot/` — `arena_engine.py` 多策略竞技场、`perp_sim.py` 全天候双向盘（纸面）、`short15m_paper.py` 15分钟短线、`rsi2_paper.py` RSI2反转、`perp_live.py` 永续实盘、`watchdog.py` 守护。
+- **币安 bot**：`binance-llm-bot/` — `arena_engine.py` 多策略竞技场、`perp_live.py` 全天候双向盘实盘、`perp_shadow.py` 同步模拟对照、`short15m_paper.py` 15分钟短线、`rsi2_paper.py` RSI2反转、`watchdog.py` 守护。
 - **页面**：`index.html`、`watchlist.html`、`binance.html`、`perp.html`、`perp_live.html`、`dsrbar_card.html`（顶栏卡片）。数据由 Python 写 `data/*.json`，前端只读。
 - **测试**：`python3 -m unittest discover -s tests`；币安侧 `python3 -m pytest binance-llm-bot/tests`（或 unittest）。改完必跑对应子集。
 - **铁律**：`data/`、`state*.json`、`*.log`、`.env*`、回测 CSV 一律不入库；改红利/模拟盘/币安数据口径时必须同步 `dsrbar_card.html` 并重启 `/Applications/DSR Bar.app`（只重启不重编译）。
@@ -23,7 +23,7 @@
 - 红利池扩池（2026-11-12，11-17 加 515450）：`sim_dividend.py` 的 `POOL` 共 11 只，核心 6 只权重 1.0、扩池 5 只（601988 中国银行 / 601985 中国核电 / 601398 工商银行 / 601225 陕西煤业 / **515450 红利低波50ETF南方**）权重 0.5；`unit_budget(code)=start_cash*weight/WSUM`（WSUM=8.5，核心 16,667 / 扩池 5,882），`refresh_plan()` 幂等迁移老账本 `meta.pool`。**不要改成等权扩池**（25 只全等权回测只剩 +10.6%，基准 6 只 +39.2%）；筛选见 `backtest/DIVIDEND_EXPAND.md`，515450 回测（+36.7%/Sh1.53 vs 现池 +35.9%/Sh1.50）在 `sim_dividend.py` 的 BACKTEST.add_515450。
 - `sim_dividend.py --intraday` 在非交易时段（`in_session()` 09:15–11:35 / 12:55–15:05）只刷行情不交易；`scripts/mac/dsr.py task_intraday()` 已挂「红利池巡检」，交易时段每 5 分钟自动更新。
 - **顶栏卡片联动（用户 2026-11-12 明确规则）**：凡是改动涉及红利池 / 模拟盘 / 币安账户的数据口径，都必须同步检查并改 `dsrbar_card.html`（红利 tab / 全池 tab / 币安 tab），改完重启 `/Applications/DSR Bar.app`（只重启、不重编译，避免 TCC 失效）。例：红利池换标的要确认红利 tab 的待触发买点能看到新标的、全池 tab 的账户列表要含新策略。
-- **全池红利账户**：`sim_live.py` 的 `dividend_account()` 从 `data/sim_dividend.json` 按 `50000/start_cash` 等比例派生 `pools.all.accounts.dividend`（5 万本金口径、只读、不进 `all_books()` 下单循环，收益率与红利池一致）；`sim_live.html` 的 `ORDER`/`META` 与 `dsrbar_card.html` 的 `keys`/`LABEL` 都必须含 `dividend`，否则前端不显示。
+- **全池红利账户**：`sim_live.py` 的 `dividend_account()` 从 `data/sim_dividend.json` 按 `20000/start_cash` 等比例派生 `pools.all.accounts.dividend`（2 万本金口径、只读、不进 `all_books()` 下单循环，收益率与红利池一致）；全池 5 个展示账户为激进/稳健/严守纪律/红利/合并·共识，`sim_live.html` 的 `ORDER`/`META`、`dsrbar_card.html` 的 `renderSim()` 与 PulseBar 8766 都必须完整展示（含 `mix` 子策略）。2026-12-25 起 A 股各模拟策略的默认本金统一为 2 万；焚决重置后带 `meta.no_autoreplay=true`，避免盘中自愈把空账本回放回历史。
 
 ## 美股收盘后刷新指数（2026-11-17）
 - **问题**：`recommend_data.json` / `wide_index_data.json` 的 `indices[]`/`items[]` 只在 A 股时段（recommend 09:05、review 15:40）生成，美股指数（usDJI/usIXIC/usINX）一直停在白天快照或上一交易日；市场页（smasfx `?view=market`）把「更新」统一显示成 `recAt`，看着像「全是 15 点更新」。
@@ -34,7 +34,7 @@
 
 ## 命名规范（2026-12-22，用户要求「命名全部规范」）
 - 页面、菜单、文档只用这 4 个名字，不再混用 arena/perp/short15m/rsi2 等英文代号：
-  **多策略竞技场**（`arena_engine.py`）/ **全天候双向盘**（`perp_sim.py`）/ **15分钟短线**（`short15m_paper.py`）/ **RSI2反转**（`rsi2_paper.py`）。
+  **多策略竞技场**（`arena_engine.py`）/ **全天候双向盘**（实盘 `perp_live.py` + 同步模拟 `perp_shadow.py`）/ **15分钟短线**（`short15m_paper.py`）/ **RSI2反转**（`rsi2_paper.py`）。
 - 策略代号固定：S1 日内择时 / S5 区间突破 / S2 趋势打分 / S6 均衡打分 / S4 反转打分 / **S3 双均线（影子，不上线）**。
 - 代码文件名、`state_*.json`、`data/binance_*.json` 不改名：改名会断开账本与页面读取；统一只发生在展示层（`binance.html` 标签/标题、`perp.html`、`index.html` 入口卡、本文件）。新增页面文案必须用上面的中文全名。
 
@@ -122,7 +122,7 @@
 - 坑：本机 `python3`（3.15.3）与 VPS `python3` 都没 numpy，arena/15m/rsi2 回测要用 `/opt/dsr-bot/venv/bin/python3`（VPS，走 `ssh root@209.97.163.182`，本身不跑任何 bot）；perp 回测纯标准库可本地跑。回测都不含资金费，paper 止损靠 15min 循环判定会跑过头。
 
 ## 全天候双向盘接入实盘（2026-12-22 18:12）
-- 新执行层 `binance-llm-bot/perp_live.py`（LaunchAgent `com.smas.dsr.bn-perp-live`，日志 `perp_live.log`，状态 `state_perp_live.json`），**影子版 `perp_sim.py` / `com.smas.dsr.bn-perp` 已停用**——两者都写 `data/binance_perp.json`，不能同时跑。
+- 新执行层 `binance-llm-bot/perp_live.py`（LaunchAgent `com.smas.dsr.bn-perp-live`，日志 `perp_live.log`，状态 `state_perp_live.json`），**旧影子进程 `perp_sim.py` / `com.smas.dsr.bn-perp` 已停用**——两者都写 `data/binance_perp.json`，不能同时跑。
 - 信号/仓位与影子盘同源（import `perp_sim`）：1h×12 动量 ±3% 开、±1% 离，8% 止损 / 12% 止盈 / 峰值回吐 50%，5x、risk 0.5、12 仓。实盘 43.46U → 单笔名义 9.05U、保证金 1.81U、满仓 21.7U。
 - 执行：市价单开平（单向持仓、不带 positionSide）→ 立刻挂服务器端 `reduceOnly STOP_MARKET`（`algo_tools`，`FAPI_URL=https://fapi.binance.com`，demo 没有中国/港股合约必须主网）；每轮先对账再决策；启动前置闸门 `perp_live.py --check`（只读）查单向持仓 / 非多资产 / key 无提现 / 名义 ≥5U / 保证金够。
 - 日亏刹车：当日权益回撤 ≥8%（`PERP_DAY_STOP`）只离场不开仓；平仓后同标的 60 分钟冷却（`PERP_COOLDOWN_MIN`）。
@@ -130,6 +130,7 @@
 - 另一个坑：`STOP_MARKET` 的 `triggerPrice` 超过该合约价格精度会报 `-1111 Precision is over the maximum`，必须用 `ex.price_to_precision()`；数量用 `ex.amount_to_precision()`。
 - 盯盘：`tail -f perp_live.log` 看「开/平/挂止损/对账」；页面 `binance.html` 第 2 个标签与 `data/binance_perp.json` 的 `mode` 字段会显示「实盘 · 真实下单」。
 - **实盘记录（同日加）**：`perp_live.py` 每轮另写 `data/binance_perp_live.json`（完整流水 400 条、已实现/浮动、胜率/盈亏比/手续费、按日汇总、权益曲线、当前持仓含止损价）。页面 `perp_live.html`（桌面/手机各一屏，表格在窄屏内滚动）读这个文件；`binance.html` 的「全天候双向盘」标签顶部有「实盘记录 →」入口；`dsrbar_card.html` 币安 tab 在竞技场纸面持仓下方新增「实盘 · 全天候双向盘」区块（fetch 同一 JSON，10 秒刷新）。改这三处任一口径要一起改，顶栏卡改完重启 `DSR Bar.app`（本机未安装该 app 时只验证 HTML/JSON 可访问）。
+- **同步模拟对照（2026-12-24）**：`perp_shadow.py` 由 `perp_live.run_once()` 在真实决策前调用，使用同一组 K 线、价格、信号和 USD-M 过滤，独立记 `state_perp_shadow.json` / `data/binance_perp_shadow.json`；首次运行时按当时实盘权益与 8 个接管仓初始化，不沿用 `state_perp.json` 的 100U / risk 0.5 旧纸面账本。对照只模拟开平与手续费（单边 0.04%），不含真实滑点、部分成交、服务器止损成交价差异，所以“差”本身是执行质量指标。`data/binance_perp_live.json` 的 `shadow` 字段同时挂到 `perp_live.html`、`binance.html`、DSR Bar、PulseBar 8766。
 
 ## 实盘前置闸门（2026-12-22）
 - `arena_engine.live_preflight(ex)`：**只读**（`fapiPrivateV2GetAccount` / `PositionSideDual` / `MultiAssetsMargin`），非 paper 模式在 `load_state()` 前执行，problems 非空直接 `return`，不下任何单。
@@ -144,7 +145,7 @@
 - 权益一致性：`equityRatio = ARENA_START / totalWalletBalance`，>1.15 阻断（仓位按虚高本金放大）、<0.5 提醒（资金利用率低）。
 - 满仓名义口径（易算错）：`sum(START*weight/max_pos*LEV*risk)` = START×1.25，即 100U 本金满仓 125U 名义、保证金 25U；不是 437U。
 
-## 红利低波 130% 杠杆三 ETF 组合（2026-12-23）
+## 焚决历史口径（130% 三 ETF，2026-12-23 至 2026-12-24）
 - 来源：用户 2026-12-23 发来的回测图「130% 杠杆三策略组合 vs 中证红利+红利低波50 50/50 指数（融资 5%，2021-01 至 2026-11）」。图口径：杠杆 +130.6%/年化 15.26%/MDD -12.8%/Sharpe 1.45；无杠杆 +95.8%/12.10%/-9.9%/1.50；50/50 指数 +75.7%/10.06%/-17.0%/0.72；超额 +54.9pp。
 - 规则（图底部小字）：**515080 中证红利ETF招商 / 515450 红利低波50ETF南方 / 512890 红利低波ETF华泰柏瑞各 1/3**；日度再平衡；单只上限 130%（占总权益 43.3%）；仓位 >100% 部分按 5% 年化计融资利息，闲置现金 1%；回测不计费用，模拟盘按单边 0.08%。
 - 实现：`sim_dividend_lev.py`（账本 `data/sim_dividend_lev.json`，页面 `sim_dividend_lev.html`，与 `sim_dividend.html` 顶部互链）。`--backtest` 本机复刻、`--init --replay` 从 2021-01-04 逐日回放、`--intraday` 交易日 14:50 后日度再平衡、`--status`。
@@ -155,4 +156,7 @@
 ## 焚决（2026-12-23 用户命名）
 - 「红利低波 130% 杠杆组合」正式名称统一改为 **焚决**。展示层（`sim_dividend_lev.html`、`sim_dividend.html`、`dsrbar_card.html`、PulseBar `web/card.html`）不再出现旧名；账本字段 `data/sim_dividend_lev.json:meta.label` 也为「焚决」。
 - 三处必须同步：daily-stock-review 页面 / DSR Bar 顶栏卡片 / PulseBar 8766 `#bots` 与 `#sims`。只改一处会导致用户找不到或名字不一致。
-- 独立复核结论：恒定 130% 满仓规则可复刻图的收益（2021-01-04~2026-12-23 +136.3%），但图指标（MDD -12.8%、Sharpe 1.45、平均仓位 58%、期末 39%）无法由该规则推出；图里必有未披露的择时/降仓或非日度采样。不要把图口径当成本机回测口径。
+- 独立复核结论（三条线逐条核对，2026-12-23）：窗口截到 2026-11-30 后，恒定 130% 满仓规则为 **+131.1%/年化 15.91%/MDD -24.9%/Sharpe 0.73**，收益与图 +130.6% 对得上；但 MDD/Sharpe/仓位（图 -12.8%/1.45/均仓 58%/期末 39%）无法由披露规则推出。价>MA20 择时的均仓 74.2%、期末 43.3% 接近图，但累计只有 +57.6%；三 ETF 等权日频波动约 17.3%，Sharpe 1.45 反推等效仓位约 57%。结论：图的收益层像满仓复利，风险/仓位层像另一套低仓或择时口径。不要把图口径当成本机回测口径。
+- **图顶部三条策略都有问题，不只杠杆那条**（用户 2026-12-23 追问后逐条核对）：① 杠杆线收益对得上，风险对不上（MDD 压到 0.51 倍、Sharpe 放大 1.9 倍）；② 无杠杆线收益就差 8.6pp（+104.4% vs +95.8%），MDD -19.1% vs -9.9%、Sharpe 0.76 vs 1.50；③ 50/50 线收益差 36.3pp（本机 +112.0% vs 图 +75.7%），只有它的风险指标最接近真实（MDD -20.8% vs -17.0%、Sharpe 0.76 vs 0.72）。三条线同源证据：图内杠杆/无杠杆 MDD 比 1.293≈1.30、Sharpe 比 0.97≈1.00，即杠杆线=无杠杆净值×1.3，但风险指标一起被压扁。三条线 MDD 都约 ×0.5、Sharpe 都约 ×2，属同一套平滑/低频（月末或约 58% 低仓）风险口径配满仓日度收益的混合口径。页面对应 `meta.backtest.local.chart_audit` / `chart_diff`，改图口径数字时两处一起改。
+- **最稳备选 450/890 各半**（用户 2026-12-24 要求加进对照表）：515450（红利低波50）+512890（红利低波）各 50%、日度再平衡、无杠杆，本机字段 `meta.backtest.local.alt450890`（全期）与 `chart_window.alt450890`（截到 2026-11-30）。图窗 +116.0%/年化 14.55%/MDD -17.0%/Sharpe 0.82，全期 +119.3%/14.67%/-17.0%/0.83；相比 50/50（+112.0%/-20.8%/0.76）和 3 只等权（+104.4%/-19.1%/0.76）收益更高且回撤更浅。属于全样本网格筛出的组合，有过拟合风险，只作为备选展示，不动实盘配置。
+- **2026-12-24 正式切换**：模拟焚决改为 `POOL=515450+512890 各 50%`、`TARGET_GROSS=1.0`、无融资，14:50 日度再平衡；旧 `CORE_POOL`/`HIST_CODES` 只用于保留三 ETF 回测审计。切换按当时市价清旧仓、买入新池，权益连续，`meta.strategy_history` 记录切换时点，原账本另备份 `data/sim_dividend_lev.legacy-20261224.json`。展示名仍是「焚决」，三处入口同步副标题为「450/890 各半 · 无杠杆」。

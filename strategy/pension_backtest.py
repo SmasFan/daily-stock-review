@@ -8,7 +8,7 @@
 口径：
 - 信号：季度报告期，十大流通股东中持有者名称含"养老"（基本养老保险基金等），
   相对上一季度"新进"或"增持"（持股数环比增加）为买入信号
-- 收益：季报截止日 + hold_days 个交易日收盘价 / 季报截止日收盘价 - 1 - 2*成本
+- 收益：公告后首个可交易开盘买入，持有期末收盘退出，扣除双边费用
 - 胜率：单笔收益 > 0 占比；另按日分组等权组合口径
 - 基准：同期沪深300
 
@@ -21,12 +21,11 @@ import os
 import sys
 import time
 from collections import defaultdict
-from datetime import datetime, timedelta
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(BASE_DIR))  # 项目根
 
-from strategy.fund_strategies import fetch_holders_history, _kline_close, _summarize, COST
+from strategy.fund_strategies import fetch_holders_history, holder_events, _event_trade, _load_event_prices, _summarize
 from src import data_provider as dp
 
 PENSION_KW = ("养老",)  # 基本养老保险基金一二零五组合等
@@ -44,22 +43,15 @@ def fetch_benchmark():
     return k
 
 
-def benchmark_ret(bench, date, hold_days):
-    """date 之后第 hold_days 个交易日基准收益。"""
-    if not bench:
+def benchmark_ret(bench, entry_date, exit_date):
+    """使用与个股成交及估值完全相同的日期。"""
+    if not bench or not bench.get("opens"):
         return None
-    dates = bench["dates"]
-    i = None
-    for j in range(len(dates) - 1, -1, -1):
-        if dates[j] <= date:
-            i = j
-            break
-    if i is None:
+    offsets = {d: i for i, d in enumerate(bench["dates"])}
+    i, j = offsets.get(entry_date), offsets.get(exit_date)
+    if i is None or j is None or bench["opens"][i] <= 0:
         return None
-    j = i + hold_days
-    if j >= len(dates):
-        return None
-    return bench["closes"][j] / bench["closes"][i] - 1
+    return bench["closes"][j] / bench["opens"][i] - 1
 
 
 def main():
@@ -69,9 +61,17 @@ def main():
     ap.add_argument("--save", action="store_true", help="结果保存到 data/pension_backtest.json")
     ap.add_argument("--limit", type=int, default=0, help="扫描股票数上限（调试用）")
     ap.add_argument("--penscan", help="用预扫描结果文件（data/pension_scan.json）限定股票范围")
+    ap.add_argument("--holders", help="离线股东历史 JSON，股票代码映射到公告记录列表")
+    ap.add_argument("--cache-dir", default=os.path.join(os.path.dirname(BASE_DIR), "data", "cache"))
     args = ap.parse_args()
+    snapshot = None
+    if args.holders:
+        with open(args.holders, encoding="utf-8") as source:
+            snapshot = json.load(source)
 
-    if args.penscan:
+    if snapshot is not None:
+        codes = list(snapshot)
+    elif args.penscan:
         scan = json.load(open(args.penscan, encoding="utf-8"))
         codes = list(scan.keys())
         print(f"用预扫描文件限定 {len(codes)} 只有养老金持仓的股票", flush=True)
@@ -83,62 +83,37 @@ def main():
         print(f"扫描 {len(codes)} 只十大流通股东历史，筛养老金持仓…", flush=True)
     trades = []       # 全部养老金持仓（新进/增持/减持/维持）
     trades_act = []   # 仅增持+新进（主动买入信号）
-    bench = fetch_benchmark()
+    if snapshot is None:
+        bench, load_prices = fetch_benchmark(), _load_event_prices
+    else:
+        from historical_cache import load_cached_kline
+        bench = load_cached_kline("sh000300", args.cache_dir)
+        load_prices = lambda code: load_cached_kline(code, args.cache_dir)
     bench_rets = []
 
     for c in codes:
-        try:
-            rows = fetch_holders_history(c)
-        except Exception:
-            continue
-        holders = defaultdict(list)
-        for r in rows:
-            name = r.get("HOLDER_NAME") or ""
-            if not is_pension(name):
+        if snapshot is None:
+            try:
+                rows = fetch_holders_history(c)
+            except Exception:
                 continue
-            end = (r.get("END_DATE") or "")[:10]
-            if not end or end < "2021-01-01":
+            time.sleep(0.05)
+        else:
+            rows = snapshot[c]
+        for event in holder_events(rows, is_pension):
+            active = event["action"] in ("新进", "增持")
+            if args.only_inc and not active:
                 continue
-            holders[name].append({
-                "end": end, "num": r.get("HOLD_NUM"),
-                "chg": r.get("HOLD_NUM_CHANGE") or r.get("HOLD_CHANGE") or "",
-            })
-        if not holders:
-            continue
-        for name, qs in holders.items():
-            qs.sort(key=lambda x: x["end"])
-            for i, q in enumerate(qs):
-                prev = qs[i - 1] if i > 0 else None
-                num = q["num"]
-                chg = q["chg"]
-                # 动作分类
-                is_new = (chg == "新进") or (prev is None and num is not None)
-                is_inc = False
-                is_dec = False
-                if prev and prev.get("num") is not None and num is not None:
-                    try:
-                        d = float(num) - float(prev["num"])
-                        is_inc = d > 0
-                        is_dec = d < 0
-                    except (TypeError, ValueError):
-                        pass
-                action = "新进" if is_new else ("增持" if is_inc else ("减持" if is_dec else "维持"))
-                if args.only_inc and action not in ("新进", "增持"):
-                    continue
-                entry, exit_, exit_date = _kline_close(c, q["end"], args.hold)
-                if entry is None or exit_ is None:
-                    continue
-                ret = exit_ / entry - 1 - 2 * COST
-                bret = benchmark_ret(bench, q["end"], args.hold)
-                t = {"code": c, "date": q["end"], "holder": name,
-                     "action": action, "ret": ret, "exit_date": exit_date,
-                     "bench_ret": bret}
-                trades.append(t)
-                if action in ("新进", "增持"):
-                    trades_act.append(t)
-                    if bret is not None:
-                        bench_rets.append(bret)
-        time.sleep(0.05)
+            trade = _event_trade(c, event["notice_date"], args.hold, load_prices)
+            if not trade:
+                continue
+            bret = benchmark_ret(bench, trade["entry_date"], trade["exit_date"])
+            t = {**trade, **event, "bench_ret": bret}
+            trades.append(t)
+            if active:
+                trades_act.append(t)
+                if bret is not None:
+                    bench_rets.append(bret)
 
     print(f"\n{'='*80}")
     print(f"持有期 {args.hold} 交易日 · 仅增持/新进: {args.only_inc}")
@@ -152,8 +127,8 @@ def main():
         print(f"  胜率(单笔>0): {r['win_rate']*100:.1f}%")
         print(f"  平均收益: {r['avg_ret']*100:+.2f}%   中位: {r['median_ret']*100:+.2f}%")
         print(f"  最好: {r['best']*100:+.2f}%  最差: {r['worst']*100:+.2f}%")
-        print(f"  按日等权组合累计: {r['day_cum']*100:+.1f}%  年化: {r['day_annual']*100:+.1f}%")
-        print(f"  按日胜率: {r['day_win_rate']*100:.1f}%  区间: {r['span_days']}天")
+        print(f"  信号日等权事件均值: {r['signal_day_avg_ret']*100:+.2f}%")
+        print(f"  按日胜率: {r['signal_day_win_rate']*100:.1f}%  区间: {r['span_days']}天")
     # 超额 vs 基准
     if trades_act and bench_rets:
         avg_excess = sum(t["ret"] - t["bench_ret"] for t in trades_act if t["bench_ret"] is not None) / len(bench_rets)

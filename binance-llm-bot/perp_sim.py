@@ -2,17 +2,16 @@
 """全天候双向合约盘（影子模拟，不下真实单）
 =================================================
 背景：币安 TRADIFI_PERPETUAL 是 7x24 连续交易的永续合约，可杠杆、可做空，
-不存在「美股开盘才能买卖」的限制。但 demo-fapi 只开放 30 个 TRADIFI 标的，
-中国合约（CXMT 长鑫 / UNITREE 宇树 / 港股中国科技）在 demo 全部不存在或
-PENDING_TRADING，因此这一池用「主网公开行情 + 本地虚拟记账」运行：
+不存在「美股开盘才能买卖」的限制。主网共有 65 个股票类永续合约
+（48 美股 + 2 中国大陆 + 15 港股/中概），这一池用「主网公开行情 + 本地虚拟记账」运行：
 
   * 行情：https://fapi.binance.com/fapi/v1/klines （公开接口，无需 API Key）
   * 交易：纯虚拟记账，不调用任何下单接口，不碰真实资金
-  * 时段：7x24，只标注「盘前 / 盘中 / 盘后 / 夜盘 / 周末」，不做任何闸门
+  * 时段：7x24，只标注「盘前 / 盘中 / 盘后 / 夜盘 / 周末」；UTC 0/1 点不开新仓
   * 方向：long / short 双向，1h 未收 K 线的最新价即可触发（夜盘、盘前照常）
   * 杠杆：PERP_LEV 默认 5x，风控 8% 止损 / 12% 止盈 / 峰值回吐 50%
-  * 阈值（2026-12-22 起）：动量 ±3% 开仓、±1% 离场。原 ±1.5%/±0.4% 换手过高，
-    回测里 4063 笔的手续费吃掉约 60pp 权益（FOUR_BOTS.md）。
+  * 阈值（2026-12-23 起）：美股动量 ±8% 开仓、港股/中概 ±5% 开仓、±1% 离场，
+    UTC 0/1 点不开新仓，空仓时优先选美股。原 ±1.5%/±0.4% 换手过高，回测里 4063 笔的手续费吃掉约 60pp 权益。
 
 输出：data/binance_perp.json（前端读）；状态：state_perp.json
 用法：python3 perp_sim.py --once | --loop [--interval 900]
@@ -42,13 +41,20 @@ START_CASH = float(os.environ.get('PERP_CASH', '100'))
 LEV = float(os.environ.get('PERP_LEV', '5'))
 RISK = float(os.environ.get('PERP_RISK', '0.5'))     # 总名义 = 净值 * LEV * RISK
 MOM_N = int(os.environ.get('PERP_MOM_N', '12'))       # 1h K 线动量回看根数
-MOM_TH = float(os.environ.get('PERP_MOM_TH', '0.03'))  # ±3% 开仓阈值（原 1.5% 换手过高）
+MOM_TH = float(os.environ.get('PERP_MOM_TH', '0.05'))  # 港股/中概 ±5% 开仓阈值
+MOM_TH_US = float(os.environ.get('PERP_MOM_TH_US', '0.08'))  # 美股 ±8% 开仓阈值
 EXIT_TH = float(os.environ.get('PERP_EXIT_TH', '0.01'))  # 动量归零平仓（原 0.4%）
 SL_PCT = float(os.environ.get('PERP_SL', '0.08'))
 TP_PCT = float(os.environ.get('PERP_TP', '0.12'))
 GIVE_BACK = float(os.environ.get('PERP_GIVE_BACK', '0.5'))
+TRAIL_ON = os.environ.get('PERP_TRAIL', '0') == '1'
+TRAIL_AT = float(os.environ.get('PERP_TRAIL_AT', '0.03'))      # 移动止盈：峰值浮盈门槛
+TRAIL_DD = float(os.environ.get('PERP_TRAIL_DD', '0.015'))     # 移动止盈：允许回吐的幅度
+TRAIL_MIN_GAIN = float(os.environ.get('PERP_TRAIL_MIN_GAIN', '0.0015'))  # 落袋至少覆盖手续费
 FEE = float(os.environ.get('PERP_FEE', '0.0004'))
 TIMEFRAME = os.environ.get('PERP_TF', '1h')
+# 时段过滤：UTC 0/1 点（北京 08/09 点）附近不开新仓，已有仓位照常离场
+OPEN_BLOCK_HOURS = set(int(x) for x in os.environ.get('PERP_BLOCK_HOURS', '0,1').split(',') if x.strip())
 
 # ---------------------------------------------------------------- 标的宇宙
 # group: us=美股 / cn=中国大陆(CN_EQUITY) / hk=港股中国资产 / proxy=中国科技篮子
@@ -67,6 +73,42 @@ CONTRACTS = [
     ('GOOGLUSDT',     '谷歌',          'us'),
     ('INTCUSDT',      '英特尔',        'us'),
     ('CRCLUSDT',      'Circle',       'us'),
+    # 2026-12-23 美股扩池：35 只美股 / ETF（主网均有 TRADIFI_PERPETUAL）
+    ('AAPLUSDT',      '苹果',          'us'),
+    ('MSFTUSDT',      '微软',          'us'),
+    ('AVGOUSDT',      '博通',          'us'),
+    ('AMDUSDT',       'AMD',          'us'),
+    ('TSMUSDT',       '台积电',        'us'),
+    ('MUUSDT',        '美光',          'us'),
+    ('ORCLUSDT',      '甲骨文',        'us'),
+    ('QCOMUSDT',      '高通',          'us'),
+    ('ARMUSDT',       'Arm',          'us'),
+    ('MRVLUSDT',      '迈威尔',        'us'),
+    ('DELLUSDT',      '戴尔',          'us'),
+    ('SMCIUSDT',      '超微电脑',      'us'),
+    ('CRWDUSDT',      'CrowdStrike',  'us'),
+    ('PANWUSDT',      'Palo Alto',    'us'),
+    ('NOWUSDT',       'ServiceNow',   'us'),
+    ('NFLXUSDT',      '奈飞',          'us'),
+    ('COSTUSDT',      '好市多',        'us'),
+    ('WMTUSDT',       '沃尔玛',        'us'),
+    ('JPMUSDT',       '摩根大通',      'us'),
+    ('VUSDT',         'Visa',         'us'),
+    ('LLYUSDT',       '礼来',          'us'),
+    ('UNHUSDT',       '联合健康',      'us'),
+    ('XOMUSDT',       '埃克森美孚',    'us'),
+    ('KOUSDT',        '可口可乐',      'us'),
+    ('DISUSDT',       '迪士尼',        'us'),
+    ('CATUSDT',       '卡特彼勒',      'us'),
+    ('UBERUSDT',      '优步',          'us'),
+    ('SHOPUSDT',      'Shopify',      'us'),
+    ('IBKRUSDT',      '盈透证券',      'us'),
+    ('RDDTUSDT',      'Reddit',       'us'),
+    ('APPUSDT',       'AppLovin',     'us'),
+    ('RBLXUSDT',      'Roblox',       'us'),
+    ('DKNGUSDT',      'DraftKings',   'us'),
+    ('IWMUSDT',       '罗素2000ETF',   'us'),
+    ('SMHUSDT',       '半导体ETF',     'us'),
     # 中国大陆 CN_EQUITY（币安主网 2026-11 新增）
     ('CXMTUSDT',      '长鑫存储',      'cn'),
     ('UNITREEUSDT',   '宇树科技',      'cn'),
@@ -146,16 +188,29 @@ def session_label(now=None):
     return '夜盘 · 合约可交易', 'night'
 
 
-def calc_signal(closes):
+def calc_signal(closes, th=None):
     """双向动量：>+th 做多，<-th 做空，动量归零平仓。"""
+    th = MOM_TH if th is None else th
     if len(closes) < MOM_N + 2:
         return 'flat', 0.0, '数据不足'
     mom = closes[-1] / closes[-1 - MOM_N] - 1
-    if mom > MOM_TH:
-        return 'long', mom, '1h×%d 动量 %+.2f%% > +%.1f%% → 做多' % (MOM_N, mom * 100, MOM_TH * 100)
-    if mom < -MOM_TH:
-        return 'short', mom, '1h×%d 动量 %+.2f%% < -%.1f%% → 做空' % (MOM_N, mom * 100, MOM_TH * 100)
+    if mom > th:
+        return 'long', mom, '1h×%d 动量 %+.2f%% > +%.1f%% → 做多' % (MOM_N, mom * 100, th * 100)
+    if mom < -th:
+        return 'short', mom, '1h×%d 动量 %+.2f%% < -%.1f%% → 做空' % (MOM_N, mom * 100, th * 100)
     return 'flat', mom, '1h×%d 动量 %+.2f%% 中性' % (MOM_N, mom * 100)
+
+
+def rank_candidates(cands, sigs, group_of):
+    """空仓开仓排序：美股优先，同组内按动量绝对值降序。"""
+    return sorted(cands,
+                  key=lambda sym: (group_of.get(sym) == 'us', abs(sigs[sym][1])),
+                  reverse=True)
+
+
+def can_open_now(now_utc):
+    """按 UTC 小时决定是否允许新开仓（只拦开仓，不拦离场/止损）。"""
+    return now_utc.hour not in OPEN_BLOCK_HOURS
 
 
 def load_state():
@@ -190,6 +245,7 @@ def _pnl_of(p, price):
 
 def run_once(st):
     syms = [c[0] for c in CONTRACTS]
+    group_of = dict((c[0], c[2]) for c in CONTRACTS)
     bars = {}
     errs = {}
     # 4 路并发 + 错峰提交，避开公开接口权重限流（8 路会触发 429）
@@ -224,7 +280,8 @@ def run_once(st):
         # 24h 涨跌：1h K 线回看 24 根
         ref = b[-25]['c'] if len(b) >= 25 else b[0]['c']
         chg[sym] = (b[-1]['c'] / ref - 1) * 100 if ref else 0
-        sigs[sym] = calc_signal([x['c'] for x in b])
+        th = MOM_TH_US if group_of.get(sym) == 'us' else MOM_TH
+        sigs[sym] = calc_signal([x['c'] for x in b], th)
 
     equity = st['start_cash'] + st['realized']
     for sym, p in list(st['positions'].items()):
@@ -249,10 +306,12 @@ def run_once(st):
             reason = '止盈 +%.1f%%' % (gain * 100)
         elif peak >= TP_PCT * 0.6 and gain <= peak * (1 - GIVE_BACK):
             reason = '峰值回吐 %.1f%%→%.1f%%' % (peak * 100, gain * 100)
+        elif TRAIL_ON and peak >= TRAIL_AT and (peak - gain) >= TRAIL_DD and gain > TRAIL_MIN_GAIN:
+            reason = '移动止盈 峰值%.1f%%→%.1f%%' % (peak * 100, gain * 100)
         else:
-            s = sigs.get(sym, ('flat', 0, ''))[0]
-            if (s == 'flat' and abs(sigs.get(sym, ('', 0, ''))[1]) < EXIT_TH) or \
-               (s != 'flat' and s != p['side']):
+            mom = sigs.get(sym, ('flat', 0.0, ''))[1]
+            reversed_ = (mom > 0 and p['side'] == 'short') or (mom < 0 and p['side'] == 'long')
+            if abs(mom) < EXIT_TH or reversed_:
                 reason = '信号反转/动量归零'
         if reason:
             gross = _pnl_of(p, px)
@@ -270,8 +329,10 @@ def run_once(st):
     # ---- 再开仓：按信号数等权分配，最多 MAX_POS 个
     max_pos = int(os.environ.get('PERP_MAX_POS', '12'))
     cands = [s for s in syms if s in sigs and sigs[s][0] != 'flat' and s not in st['positions']]
-    # 已有持仓优先，剩下的按 |动量| 降序
-    cands.sort(key=lambda s: abs(sigs[s][1]), reverse=True)
+    if not can_open_now(now):
+        cands = []
+    # 美股优先，同组内按 |动量| 降序
+    cands = rank_candidates(cands, sigs, group_of)
     slots = max(0, max_pos - len(st['positions']))
     for sym in cands[:slots]:
         side = sigs[sym][0]
@@ -303,7 +364,6 @@ def run_once(st):
     st['equity_curve'] = (others + today_pts)[-40:]
 
     name_of = dict((c[0], c[1]) for c in CONTRACTS)
-    group_of = dict((c[0], c[2]) for c in CONTRACTS)
     rows = []
     for sym, cn, grp in CONTRACTS:
         b = bars.get(sym)
@@ -339,11 +399,16 @@ def run_once(st):
     out = {'generatedAt': ts, 'session': sess, 'session_key': sess_key,
            'mode': '影子模拟 · 主网公开行情 · 不接真实下单',
            'note': '币安 TRADIFI 永续为 7x24 连续交易，可杠杆、可做空；本盘无时段闸门，夜盘/盘前/周末照常巡检。'
-                   'Demo 测试网不开放中国合约，故用主网行情虚拟记账；要真实下单需另配主网 API（真实资金）。',
+                   'Demo 测试网不开放中国合约，故用主网行情虚拟记账；要真实下单需另配主网 API（真实资金）。'
+                   'UTC 0/1 点不开新仓；美股 ±8%、港股/中概 ±5% 开仓，美股优先。',
            'account': {'start_cash': st['start_cash'], 'equity': round(eq_final, 4),
                        'realized': round(st['realized'], 4), 'today_ret': round(day_ret, 2),
+                       'day_pnl': round(eq_final - day_open, 4) if day_open is not None else 0.0,
                        'lev': LEV, 'risk': RISK, 'max_pos': max_pos,
-                       'sl_pct': SL_PCT, 'tp_pct': TP_PCT, 'mom_n': MOM_N, 'mom_th': MOM_TH,
+                       'sl_pct': SL_PCT, 'tp_pct': TP_PCT, 'trail_on': TRAIL_ON,
+                       'mom_n': MOM_N, 'mom_th': MOM_TH,
+                       'mom_th_us': MOM_TH_US,
+                       'block_hours': sorted(OPEN_BLOCK_HOURS),
                        'tf': TIMEFRAME, 'positions': len(st['positions'])},
            'positions': positions, 'contracts': rows, 'star50_proxy': proxy,
            'trades': st['trades'][-40:][::-1], 'equity_curve': st['equity_curve'][-40:],

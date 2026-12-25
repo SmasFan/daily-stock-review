@@ -32,6 +32,25 @@ python run_review.py --offline         # 仅用缓存数据
 
 完整说明见 [docs/github-actions.md](docs/github-actions.md)。
 
+## 本机 A 股调度与离线复跑
+
+`bash scripts/mac/install_launchd.sh install-a-share` 安装盘前推荐、盘中更新、模拟盘巡检、收盘复盘、外部因子和本地健康检查。日历触发按 macOS 本机时区，交易时段判断使用北京时间。健康告警写入 `data/logs/a-share-health.log` 和 `data/auto_run.log`，可用 `bash scripts/mac/install_launchd.sh status` 查看任务及数据更新时间。
+
+以下命令使用已有缓存，结果可写到临时目录。
+
+```bash
+python3 scripts/backtest_a_share_offline.py grid --start 2024-01-02 --end 2026-12-24 > /tmp/dsr-grid.json
+python3 scripts/backtest_a_share_offline.py sim --start 2024-01-02 --end 2026-12-24 > /tmp/dsr-sim.json
+python3 scripts/backtest_a_share_offline.py events --start 2024-01-02 --end 2026-12-24 \
+  --billboard data/billboard_inst_history.json > /tmp/dsr-events.json
+python3 strategy_compare.py --end 2026-12-24 --output /tmp/dsr-classic.json
+python3 sim_pool_replay.py --no-fetch --end 2026-12-24 --output-dir /tmp/dsr-pool-replay
+```
+
+- 网格离线结果使用价格锚点，含窗口前预热持仓。估值和股息历史需要独立数据。
+- 机构、资金流和股东事件在信号公开后首个可用开盘买入。持有 1 日表示隔夜至下一交易日收盘。资金流可传 `--flows`（代码映射到包含 `items` 的历史对象），股东事件可传 `--holders`（代码映射到公告行列表）。缺少公告日的季报样本会跳过。持有期重叠时按事件收益汇总。
+- 两套模拟历史回放复用 2 万本金和账户基础配置。日线成交、静态标的池及指数代理均为近似，历史快照无法重建盘中逐笔成交、实时外部因子和模型决策。
+
 ## 页面入口（新版）
 
 - [工作台首页](index.html) —— 四合一入口
@@ -112,7 +131,8 @@ data/
 ├── us-sim.json          # 已下线归档：原美股模拟盘网页快照
 ├── us-sim/              # 已下线归档：原美股独立账本、回测与行情缓存
 ├── binance_arena.json   # 币安竞技场状态（PAPER 模拟，Mac 本机生成）
-├── binance_perp.json    # 币安全天候双向盘影子模拟
+├── binance_perp.json    # 币安全天候双向盘实盘快照
+├── binance_perp_shadow.json # 同信号同步模拟对照
 ├── binance_short15m.json # 15m 短线独立观察（不占主账户）
 └── cache/               # K线/估值/分红/涨跌家数缓存（不入库）
 index.html / review.html / recommend.html / holdings.html / backtest.html / metals.html / industry.html   # 数据驱动页面

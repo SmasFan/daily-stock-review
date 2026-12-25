@@ -45,6 +45,7 @@
 </style>
 <link rel="stylesheet" href="assets/css/smasfx.css?v=2">
 <script src="assets/js/smasfx-nav.js?v=3"></script>
+<script src="assets/js/pos-detail.js"></script>
 </head>
 <body data-dsr-title="实盘记录" data-dsr-sub="全天候双向盘 · 真实下单 · 币安主网" data-dsr-active="binance">
 <div class="lwrap">
@@ -58,6 +59,11 @@
   <div class="lgrid" id="kpi"></div>
 
   <div class="lpanel">
+    <div class="lpanel-h">实盘 vs 同步模拟 <span class="n" id="shadow-n"></span></div>
+    <div class="lpanel-b"><div id="shadow" class="empty">等待下一轮实盘决策生成对照</div></div>
+  </div>
+
+  <div class="lpanel">
     <div class="lpanel-h">权益曲线 <span class="n" id="curve-n"></span></div>
     <div class="lpanel-b"><svg class="curve" id="curve" viewBox="0 0 600 120" preserveAspectRatio="none"></svg></div>
   </div>
@@ -65,7 +71,7 @@
   <div class="lpanel">
     <div class="lpanel-h">当前实盘持仓 <span class="n" id="pos-n"></span></div>
     <div class="lpanel-b"><table class="lt"><thead><tr>
-      <th>标的</th><th>方向</th><th class="r">入场</th><th class="r">现价</th><th class="r">名义</th>
+      <th>标的</th><th>方向</th><th class="r">成本价</th><th class="r">现价</th><th class="r">名义</th>
       <th class="r">保证金</th><th class="r">浮盈亏</th><th class="r">止损</th><th>开仓时间</th>
     </tr></thead><tbody id="pos"></tbody></table></div>
   </div>
@@ -96,16 +102,40 @@ const hhmm = s => (s || '').slice(5, 16).replace('T', ' ');
 
 function kpi(d) {
   const a = d.account || {}, s = d.stats || {};
+  const sh = d.shadow, gap = sh ? sh.return_gap_pp : null;
   const cards = [
     ['账户权益', num(a.equity) + '<small>U</small>', '钱包 ' + num(a.wallet) + 'U'],
-    ['累计收益', '<span class="' + cls(a.returnPct) + '">' + pct(a.returnPct) + '</span>', '自 ' + num(a.start_equity) + 'U 起'],
+    ['累计收益', '<span class="' + cls(a.returnPct) + '">' + pct(a.returnPct) + '</span>', '当前本金 ' + num(a.start_equity) + 'U'],
+    ['实盘 − 模拟', '<span class="' + cls(gap) + '">' + (gap == null ? '--' : (gap > 0 ? '+' : '') + num(gap) + 'pp') + '</span>', sh ? '模拟 ' + pct(sh.returnPct) + ' · 差 ' + usd(sh.equity_gap) : '等待同步模拟'],
     ['已实现盈亏', '<span class="' + cls(a.realized) + '">' + usd(a.realized) + '</span>', '浮动 ' + usd(a.unrealized)],
     ['胜率', s.win_rate == null ? '--' : num(s.win_rate, 1) + '%', (s.wins || 0) + ' 胜 / ' + (s.trades || 0) + ' 笔'],
     ['盈亏比', s.pf == null ? '--' : num(s.pf, 2), '均盈 ' + usd(s.avg_win) + ' · 均亏 ' + usd(s.avg_loss)],
-    ['手续费', usd(-(s.fees || 0)), '双边 0.04%'],
+    ['手续费', usd(-(s.fees || 0)), '按成交计费'],
   ];
+  if (d.risk_alerts?.length) cards.unshift(['暂停开仓', '风控生效', esc(d.risk_alerts.join('；'))]);
   $('#kpi').innerHTML = cards.map(c =>
     '<div class="lcard"><div class="l">' + c[0] + '</div><div class="v">' + c[1] + '</div><div class="s">' + c[2] + '</div></div>').join('');
+}
+
+function shadowBlock(d) {
+  const s = d.shadow;
+  if (!s) {
+    $('#shadow-n').textContent = '尚未初始化';
+    $('#shadow').innerHTML = '<div class="empty">下一轮 15 分钟决策会按当时实盘权益与持仓初始化，不沿用旧 100U 纸面账本。</div>';
+    return;
+  }
+  $('#shadow-n').textContent = s.positions + ' 仓 · ' + s.closed + ' 笔已平 · 同信号同价';
+  const rows = (s.position_rows || []).map(p => '<tr style="cursor:pointer" ' + pdAttr(p) + '>'
+    + '<td>' + esc(p.sym) + '</td>'
+    + '<td><span class="tag ' + (p.side === 'short' ? 's' : 'l') + '">' + (p.side === 'short' ? '空' : '多') + '</span></td>'
+    + '<td class="r">' + num(p.entry, 4) + '</td><td class="r">' + num(p.notional) + 'U</td>'
+    + '<td class="r ' + cls(p.pnl) + '">' + usd(p.pnl) + '</td><td class="mut">' + esc(p.desc) + '</td></tr>').join('');
+  $('#shadow').innerHTML = '<div class="lgrid" style="margin-bottom:8px">'
+    + '<div class="lcard"><div class="l">模拟权益</div><div class="v">' + num(s.equity) + '<small>U</small></div><div class="s">起点 ' + num(s.start_equity) + 'U</div></div>'
+    + '<div class="lcard"><div class="l">模拟累计</div><div class="v ' + cls(s.returnPct) + '">' + pct(s.returnPct) + '</div><div class="s">今日 ' + pct(s.today_ret) + '</div></div>'
+    + '<div class="lcard"><div class="l">实盘 − 模拟</div><div class="v ' + cls(s.equity_gap) + '">' + usd(s.equity_gap) + '</div><div class="s">收益差 ' + num(s.return_gap_pp) + 'pp</div></div>'
+    + '</div><table class="lt"><thead><tr><th>模拟持仓</th><th>方向</th><th class="r">成本价</th><th class="r">名义</th><th class="r">浮盈亏</th><th>依据</th></tr></thead><tbody>'
+    + (rows || '<tr><td colspan="6" class="empty">模拟空仓</td></tr>') + '</tbody></table>';
 }
 
 function curve(d) {
@@ -127,7 +157,7 @@ function curve(d) {
 function positions(d) {
   const ps = d.positions || [];
   $('#pos-n').textContent = ps.length + ' 笔 · 名义合计 ' + num(ps.reduce((s, p) => s + (Number(p.notional) || 0), 0)) + 'U';
-  $('#pos').innerHTML = ps.length ? ps.map(p => '<tr>'
+  $('#pos').innerHTML = ps.length ? ps.map(p => '<tr style="cursor:pointer" ' + pdAttr(p) + '>'
     + '<td>' + esc(p.cn || p.sym) + ' <span class="mut">' + esc(p.sym) + '</span></td>'
     + '<td><span class="tag ' + (p.side === 'short' ? 's' : 'l') + '">' + (p.side === 'short' ? '空' : '多') + '</span></td>'
     + '<td class="r">' + num(p.entry, 4) + '</td>'
@@ -171,16 +201,16 @@ async function load() {
     const r = await fetch('data/binance_perp_live.json?t=' + Date.now(), {cache: 'no-store'});
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const d = await r.json();
-    $('#meta').textContent = '更新于 ' + (d.generatedAt || '--').replace('T', ' ').slice(0, 19) + ' · 15min 决策';
+    $('#meta').textContent = '更新于 ' + (d.generatedAt || '--').replace('T', ' ').slice(0, 19) + ' · 15min 决策 · 10s 刷新';
     $('#mode').textContent = d.mode || '实盘';
-    kpi(d); curve(d); positions(d); days(d); trades(d);
+    kpi(d); shadowBlock(d); curve(d); positions(d); days(d); trades(d);
   } catch (e) {
     $('#meta').textContent = '读取失败：' + e.message;
     $('#kpi').innerHTML = '<div class="lcard"><div class="l">实盘记录</div><div class="v">--</div><div class="s">data/binance_perp_live.json 未生成，检查 perp_live 服务</div></div>';
   }
 }
 load();
-setInterval(load, 60000);
+setInterval(load, 10000);
 </script>
 </body>
 </html>

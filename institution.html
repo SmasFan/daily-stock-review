@@ -410,56 +410,53 @@
       </div>`;
 
     // ===== 策略回测模块（2021-08 ~ 2026-08 · 5年，数据缺失时整块隐藏） =====
-    const pct1 = v => RV.fmt.pct(v * 100, 1);
-    const pct2 = v => RV.fmt.pct(v * 100, 2);
+    const pct1 = v => Number.isFinite(v) ? RV.fmt.pct(v * 100, 1) : "—";
+    const pct2 = v => Number.isFinite(v) ? RV.fmt.pct(v * 100, 2) : "—";
     const A = [['A_1d','持有1日'],['A_5d','持有5日'],['A_10d','持有10日'],['A_20d','持有20日']];
     let stratHtml = '';
     if (s) {
       const overviewRows = A.map(([k, hd]) => {
         const r = s[k];
-        if (!r || !r.trades) return '';
-        const verdict = r.win_rate >= 0.5 && r.avg_ret > 0 ? '<span class="st-tag eff">有效</span>' :
-                        (r.win_rate < 0.45 ? '<span class="st-tag bad">失效</span>' : '<span class="st-tag mid">中性</span>');
+        if (!r || r.kind !== "event_study" || !r.trades) return '';
         return `<tr><td>龙虎榜机构净买入 → ${hd}</td><td>${r.trades}</td>
           <td class="${cls(r.win_rate - 0.5)}">${(r.win_rate * 100).toFixed(1)}%</td>
           <td class="${cls(r.avg_ret)}">${pct2(r.avg_ret)}</td>
           <td class="${cls(r.median_ret)}">${pct2(r.median_ret)}</td>
-          <td class="${cls(r.day_annual)}">${pct1(r.day_annual)}</td><td>${verdict}</td></tr>`;
+          <td class="${cls(r.signal_day_avg_ret)}">${pct1(r.signal_day_avg_ret)}</td></tr>`;
       }).join('');
-      const E = s.E_national;
-      const C = s.C_ma20;
+      const E = s.E_national?.kind === "event_study" ? s.E_national : null;
+      const C = s.C_ma20?.sessions ? s.C_ma20 : null;
       const stratOverview = `
         <div class="section" data-nav="策略总览" data-nav-icon="flask-vial">
-          <div class="section-title"><span class="title-icon">${RV.ui.icon('flask-vial')}</span><h2>策略回测总览（2021-08 ~ 2026-08 · 5年）</h2></div>
+          <div class="section-title"><span class="title-icon">${RV.ui.icon('flask-vial')}</span><h2>策略回测总览</h2></div>
           <div class="st-card" style="padding:6px 14px">
             <div class="tk-table-wrap"><table class="ret-table">
-              <thead><tr><th>策略</th><th>样本数</th><th>胜率</th><th>平均单笔</th><th>中位单笔</th><th>5年组合年化*</th><th>判定</th></tr></thead>
+              <thead><tr><th>策略</th><th>样本数</th><th>胜率</th><th>平均单笔</th><th>中位单笔</th><th>信号日事件均值 / 择时年化</th></tr></thead>
               <tbody>${overviewRows}${E && E.trades ? `
               <tr><td>国家队(社保/汇金/证金/养老)季度增持/新进 → 持有一季度</td><td>${E.trades}</td>
                 <td class="${cls(E.win_rate - 0.5)}">${(E.win_rate * 100).toFixed(1)}%</td>
                 <td class="${cls(E.avg_ret)}">${pct2(E.avg_ret)}</td>
                 <td class="${cls(E.median_ret)}">${pct2(E.median_ret)}</td>
-                <td class="${cls(E.day_annual)}">${pct1(E.day_annual)}</td>
-                <td><span class="st-tag eff">有效</span></td></tr>` : ''}${C ? `
-              <tr><td>沪深300 MA20 趋势择时（对比满仓）</td><td>${C.trades}</td>
+                <td class="${cls(E.signal_day_avg_ret)}">${pct1(E.signal_day_avg_ret)}</td>
+                </tr>` : ''}${C ? `
+              <tr><td>沪深300 MA20 趋势择时（对比满仓）</td><td>${C.sessions ?? C.trades}</td>
                 <td>${(C.strategy.win * 100).toFixed(0)}% / ${(C.benchmark.win * 100).toFixed(0)}%</td>
                 <td colspan="2" style="color:var(--text-2)">择时 ${pct1(C.strategy.cum)} vs 满仓 ${pct1(C.benchmark.cum)}</td>
                 <td class="down">${pct1(C.strategy.annual)}</td>
-                <td><span class="st-tag bad">无效</span></td></tr>` : ''}</tbody>
+                </tr>` : ''}</tbody>
             </table></div>
-            <div class="st-note">* 年化为「每日等权组合」口径（当日信号组等权、次日轮换），用于横向比较信号强弱；实际年化需扣除资金占用与滑点。
-            单笔收益已含双边 0.1% 成本。主力资金流选股策略因历史资金流接口限流无法回测（未列）。</div>
+            <div class="st-note">事件统计按信号日等权平均，可有重叠持有期。单笔收益含双边 0.1% 成本。择时年化按连续指数净值计算。</div>
           </div>
         </div>`;
       const holdCard = (k, hd, note) => {
         const r = s[k];
-        if (!r || !r.trades) return '';
+        if (!r || r.kind !== "event_study" || !r.trades) return '';
         return `<div class="st-card">
           <div style="font-size:13px;font-weight:800">持有 ${hd}${note || ''}</div>
           <div class="st-grid" style="margin-top:10px">
             <div><div class="st-num ${cls(r.avg_ret)}">${pct2(r.avg_ret)}</div><div class="st-label">平均单笔收益</div></div>
             <div><div class="st-num">${(r.win_rate * 100).toFixed(1)}%</div><div class="st-label">胜率</div></div>
-            <div><div class="st-num ${cls(r.day_annual)}">${pct1(r.day_annual)}</div><div class="st-label">组合年化</div></div>
+            <div><div class="st-num ${cls(r.signal_day_avg_ret)}">${pct1(r.signal_day_avg_ret)}</div><div class="st-label">信号日事件均值</div></div>
             <div><div class="st-num ${cls(r.best)}">${pct2(r.best)}<br><span class="st-num-sub ${cls(r.worst)}">${pct2(r.worst)}</span></div><div class="st-label">最好 / 最差</div></div>
           </div></div>`;
       };
@@ -469,9 +466,6 @@
           <div class="section-title"><span class="title-icon">${RV.ui.icon('landmark')}</span><h2>龙虎榜机构净买入策略 · 持有期对比</h2></div>
           <div class="hold-compare">${A.map(([k, hd]) => holdCard(k, hd)).join('')}</div>
           <div class="st-verdict">
-            <b>结论：机构净买入是「消息兑现型」短线信号。</b>持有 1 日胜率 56.9%、平均 +1.48%（${s.A_1d ? s.A_1d.trades : 0} 笔样本）；
-            持有 5 日已衰减到 +0.42%，10 日转负，20 日胜率仅 38.1%、平均 -1.25%。
-            机构上榜买入后 <b>次日冲高即可兑现，绝不长持</b>。
             ${A_1d && A_1d.sample ? '近期样例（T+1）：' + A_1d.sample.slice(0, 5).map(t => t.code + '(' + (t.ret * 100 >= 0 ? '+' : '') + (t.ret * 100).toFixed(1) + '%)').join('、') : ''}
           </div>
         </div>`;
@@ -479,9 +473,9 @@
         <div class="section" data-nav="国家队策略" data-nav-icon="shield-halved">
           <div class="section-title"><span class="title-icon">${RV.ui.icon('shield-halved')}</span><h2>国家队季度增持 / 新进策略</h2></div>
           <div class="st-grid">
-            <div class="st-card"><div class="st-num up">${E ? (E.avg_ret * 100).toFixed(2) : '--'}%</div><div class="st-label">平均单季收益（含成本，60交易日）</div></div>
-            <div class="st-card"><div class="st-num">${E ? (E.win_rate * 100).toFixed(1) : '--'}%</div><div class="st-label">单季胜率</div></div>
-            <div class="st-card"><div class="st-num up">${E ? pct1(E.day_annual) : '--'}</div><div class="st-label">季度调仓组合年化</div></div>
+            <div class="st-card"><div class="st-num up">${E && E.trades ? (E.avg_ret * 100).toFixed(2) : '--'}%</div><div class="st-label">平均单季收益（含成本，60交易日）</div></div>
+            <div class="st-card"><div class="st-num">${E && E.trades ? (E.win_rate * 100).toFixed(1) : '--'}%</div><div class="st-label">单季胜率</div></div>
+            <div class="st-card"><div class="st-num up">${E ? pct1(E.signal_day_avg_ret) : '--'}</div><div class="st-label">信号日事件均值</div></div>
             <div class="st-card"><div class="st-num">${E ? E.trades : '--'}</div><div class="st-label">5年样本数（季度信号）</div></div>
           </div>
           ${E && E.sample ? `
@@ -490,10 +484,6 @@
             ${E.sample.map(t => `<tr><td>${t.code}</td><td>${t.holder}</td><td>${t.chg}</td><td>${t.date}</td>
               <td class="${cls(t.ret)}">${pct2(t.ret)}</td></tr>`).join('')}</tbody></table></div>
           </div>` : ''}
-          <div class="st-verdict">
-            <b>结论：国家队（社保/汇金/证金/养老金）增持/新进是有效的中线信号。</b>${E ? E.trades : 0} 个季度信号平均 +6.98%/季，胜率 51.2%，
-            显著优于市场。适用周期为一季度（约 60 交易日）。注意：回测按季报截止日买入，实际披露滞后约一个月，实盘收益略低于回测。
-          </div>
         </div>`;
       const th = (s.D_overheat || {}).thresholds || {};
       const overheatRows = Object.entries(th).map(([k, t]) => {

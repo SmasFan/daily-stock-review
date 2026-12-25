@@ -54,8 +54,9 @@
 </style>
 <link rel="stylesheet" href="assets/css/smasfx.css?v=2">
 <script src="assets/js/smasfx-nav.js?v=3"></script>
+<script src="assets/js/pos-detail.js"></script>
 </head>
-<body data-dsr-title="币安 · 全天候双向盘" data-dsr-sub="主网 USD-M 永续 · 实盘运行 · 60s 刷新" data-dsr-active="binance">
+<body data-dsr-title="币安 · 全天候双向盘" data-dsr-sub="主网 USD-M 永续 · 实盘运行 · 10s 刷新" data-dsr-active="binance">
 <div class="wrap" id="wrap"><div class="notice">数据加载中…</div></div>
 <script>
 if (window.self !== window.top) document.body.classList.add('embed');
@@ -89,13 +90,13 @@ function render(){
       <span class="badge blue">7×24 连续 · 无时段闸门</span>
       <span class="badge ok">${esc(sess)}</span>
       <span class="badge">${esc(d.mode||'')}</span>
-      <span class="sub">更新 ${fmtTime(d.generatedAt)} · 每 60s 自动刷新</span>
+      <span class="sub">更新 ${fmtTime(d.generatedAt)} · 每 10s 自动刷新</span>
     </div>
     <div class="notice">${esc(d.note||'')}
-      <br>策略：1h 未收 K 线动量 ±${f(a.mom_th*100,1)}% 双向开仓，${f(a.lev,0)}x 杠杆、${f(a.risk*100,0)}% 风险预算、最多 ${a.max_pos} 仓；-${f(a.sl_pct*100,0)}% 止损 / +${f(a.tp_pct*100,0)}% 止盈 / 峰值回吐 50%。<b>双向含做空</b>，夜盘、盘前、周末照常巡检。</div>
+      <br>策略：1h 未收 K 线动量双向开仓，美股 ±${f((a.mom_th_us||a.mom_th)*100,1)}%、港股/中概 ±${f(a.mom_th*100,1)}%，空仓优先选美股；${f(a.lev,0)}x 杠杆、${f(a.risk*100,0)}% 风险预算、最多 ${a.max_pos} 仓；-${f(a.sl_pct*100,0)}% 止损 / +${f(a.tp_pct*100,0)}% 止盈 / 峰值回吐 50%。<b>双向含做空</b>，夜盘、盘前、周末照常巡检。</div>
     <div class="kpis">
-      <div class="kpi"><div class="l">账户总金额 · 初始 ${f(a.start_cash,0)} U</div><div class="v">${f(a.equity)}<span style="font-size:12px"> U</span></div><div class="s">起始本金 + 已实现 + 浮动</div></div>
-      <div class="kpi"><div class="l">今日收益</div><div class="v ${pc(a.today_ret)}">${sign(a.today_ret)}%</div><div class="s">${a.today_ret>=0?'+':''}${f(a.equity-a.start_cash)} U 累计</div></div>
+      <div class="kpi"><div class="l">账户总金额 · 本金 ${f(a.start_cash,2)} U</div><div class="v">${f(a.equity)}<span style="font-size:12px"> U</span></div><div class="s">本金 + 已实现 + 浮动</div></div>
+      <div class="kpi"><div class="l">今日收益</div><div class="v ${pc(a.today_ret)}">${sign(a.today_ret)}%</div><div class="s">${a.day_pnl!=null?(a.day_pnl>=0?'+':'')+f(a.day_pnl):'--'} U 今日</div></div>
       <div class="kpi"><div class="l">已实现盈亏</div><div class="v ${pc(a.realized)}">${sign(a.realized)} U</div><div class="s">扣双边 ${f(0.04,2)}% 手续费</div></div>
       <div class="kpi"><div class="l">当前持仓</div><div class="v">${pos.length}<span style="font-size:12px"> / ${a.max_pos}</span></div><div class="s">多 ${longN} · 空 ${shortN} · ${f(a.lev,0)}x 杠杆</div></div>
       <div class="kpi"><div class="l">合约覆盖</div><div class="v">${cons.filter(c=>c.price).length}<span style="font-size:12px"> / ${cons.length}</span></div><div class="s">主网公开行情 · 无 API Key</div></div>
@@ -104,8 +105,8 @@ function render(){
       <div>
         <div class="panel">
           <h2>当前持仓 <span class="n">方向 / 杠杆 / 浮动盈亏</span></h2>
-          ${pos.length?`<table><thead><tr><th>标的</th><th>方向</th><th class="num">入场</th><th class="num">现价</th><th class="num">名义 U</th><th class="num">浮盈%</th><th class="num">浮盈 U</th><th>开仓时段</th></tr></thead><tbody>
-            ${pos.map(p=>`<tr><td><b>${esc(p.cn)}</b> <span style="color:#9aa1ab">${esc(p.sym.replace('USDT',''))}</span> ${tag(p.group)}</td>
+          ${pos.length?`<table><thead><tr><th>标的</th><th>方向</th><th class="num">成本价</th><th class="num">现价</th><th class="num">名义 U</th><th class="num">浮盈%</th><th class="num">浮盈 U</th><th>开仓时段</th></tr></thead><tbody>
+            ${pos.map(p=>`<tr style="cursor:pointer" ${pdAttr(p)}><td><b>${esc(p.cn)}</b> <span style="color:#9aa1ab">${esc(p.sym.replace('USDT',''))}</span> ${tag(p.group)}</td>
               <td>${p.side==='long'?'<span class="tag t-long">多</span>':'<span class="tag t-short">空</span>'}</td>
               <td class="num">${f(p.entry,4)}</td><td class="num">${f(p.price,4)}</td><td class="num">${f(p.notional,1)}</td>
               <td class="num ${pc(p.pnl_pct)}">${sign(p.pnl_pct)}%</td><td class="num ${pc(p.pnl)}">${sign(p.pnl)}</td>
@@ -141,7 +142,7 @@ function render(){
             <tr><td style="color:#6b7280">方向</td><td>做多 / 做空双向，信号反转即平</td></tr>
             <tr><td style="color:#6b7280">杠杆</td><td>${f(a.lev,0)}x · 单仓名义 = 净值 × 杠杆 × ${f(a.risk*100,0)}% / ${a.max_pos}</td></tr>
             <tr><td style="color:#6b7280">止损 / 止盈</td><td>-${f(a.sl_pct*100,0)}% / +${f(a.tp_pct*100,0)}%（方向镜像）</td></tr>
-            <tr><td style="color:#6b7280">信号</td><td>${esc(a.tf)} K 线 ${a.mom_n} 根动量，阈值 ±${f(a.mom_th*100,1)}%</td></tr>
+            <tr><td style="color:#6b7280">信号</td><td>${esc(a.tf)} K 线 ${a.mom_n} 根动量，美股 ±${f((a.mom_th_us||a.mom_th)*100,1)}% / 其他 ±${f(a.mom_th*100,1)}%；美股优先</td></tr>
             <tr><td style="color:#6b7280">数据源</td><td>主网公开 K 线（fapi.binance.com），无需 API Key</td></tr>
             <tr><td style="color:#6b7280">真实下单</td><td>${d.live ? '<b>已接入主网</b>：市价单开平 + 服务器端 reduceOnly 止损（引擎挂了也止损）' : '<b>不接</b>。影子记账，仅主网公开行情。'}</td></tr>
           </tbody></table>
@@ -159,7 +160,7 @@ function render(){
         </div></details>
       </div>
     </div>
-    <div class="foot">perp_sim.py 虚拟记账 · 模拟仅供学习研究 · 不构成投资建议</div>`;
+    <div class="foot">perp_live.py 实盘执行 · 同步模拟对照 · 不构成投资建议</div>`;
   w.querySelectorAll('.filters button').forEach(b=>b.addEventListener('click',()=>{FILTER=b.dataset.g;render();}));
 }
 async function load(){
@@ -169,11 +170,11 @@ async function load(){
     DATA=await r.json(); render();
   }catch(e){
     document.getElementById('wrap').innerHTML=`<div class="notice"><b>全天候双向盘数据未生成</b><br>
-      在 <code>binance-llm-bot/</code> 下运行 <code>python3 perp_sim.py --once</code> 或 <code>--loop</code>。<br>
+      检查 <code>com.smas.dsr.bn-perp-live</code> 是否运行、<code>data/binance_perp.json</code> 是否生成。<br>
       <small>${esc(e.message)}</small></div>`;
   }
 }
-load(); setInterval(load,60000);
+load(); setInterval(load,10000);
 </script>
 </body>
 </html>

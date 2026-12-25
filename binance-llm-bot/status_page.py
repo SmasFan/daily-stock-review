@@ -60,7 +60,9 @@ def make_fex():
     })
     # 禁 keep-alive: 低频轮询下复用连接会被代理回收导致 RemoteDisconnected
     ex.session.headers['Connection'] = 'close'
-    ex.enable_demo_trading(True)
+    # BN_DEMO=0 时用主网 key；写死 demo 会让主网 key 报 -2015 且状态文件永远不生成
+    if os.environ.get('BN_DEMO', '1').lower() not in ('0', 'false', 'off', 'no'):
+        ex.enable_demo_trading(True)
     return ex
 
 
@@ -456,6 +458,28 @@ def dump_status_json(procs, pos_list, short_pos, bal, trades,
         data['nPos'] = len(_apos)
         data['nLong'] = sum(1 for p in _apos if p.get('side') == 'long')
         data['nShort'] = sum(1 for p in _apos if p.get('side') == 'short')
+    # 实盘（perp_live）优先：菜单栏标题应显示真实账户，而不是 paper 竞技场
+    _live = _perp_live_data()
+    if _live and '实盘' in str(_live.get('mode') or ''):
+        _la = _live.get('account') or {}
+        _lpos = _live.get('positions') or []
+        _leq = float(_la.get('equity') or 0)
+        _lstart = float(_la.get('start_equity') or 0)
+        data['account']['equity'] = round(_leq, 4)
+        data['account']['pnl'] = round(_leq - _lstart, 4)
+        data['account']['pnlPct'] = round(float(_la.get('returnPct') or 0), 3)
+        data['account']['todayRet'] = round(float(_la.get('today_ret') or 0), 3)
+        data['nPos'] = len(_lpos)
+        data['nLong'] = sum(1 for p in _lpos if p.get('side') == 'long')
+        data['nShort'] = sum(1 for p in _lpos if p.get('side') == 'short')
+        data['positions'] = [{
+            'symbol': p.get('sym', ''), 'name': p.get('cn') or p.get('sym', ''),
+            'side': p.get('side', ''), 'amt': 0,
+            'entry': float(p.get('entry') or 0), 'mark': float(p.get('price') or 0),
+            'pnlPct': float(p.get('pnl_pct') or 0), 'pnlUsd': float(p.get('pnl') or 0),
+            'lev': float(p.get('lev') or 0), 'notional': float(p.get('notional') or 0),
+            'pool': 'perp',
+        } for p in _lpos]
     os.makedirs(os.path.dirname(STATUS_JSON), exist_ok=True)
     tmp = STATUS_JSON + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
@@ -478,6 +502,17 @@ ARENA_BACKTEST = {
 def _arena_data():
     try:
         with open(ARENA_JSON) as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+PERP_LIVE_JSON = os.path.join(BASE, '..', 'data', 'binance_perp_live.json')
+
+
+def _perp_live_data():
+    try:
+        with open(PERP_LIVE_JSON) as f:
             return json.load(f)
     except Exception:
         return None

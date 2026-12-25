@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="assets/css/common.css?v=4">
 <link rel="stylesheet" href="assets/css/smasfx.css?v=2">
 <script src="assets/js/common.js?v=4"></script>
+<script src="assets/js/pos-detail.js"></script>
 <script src="assets/js/smasfx-nav.js?v=3"></script>
 <script src="assets/js/echarts.min.js"></script>
 <style>
@@ -89,9 +90,9 @@ function posRows(){
   const ps=S.positions||[];
   if(!ps.length)return '<div class="note" style="padding:10px 0">当前空仓，等待回踩买点触发。</div>';
   const pl={};for(const p of S.plan||[])pl[p.code]=p;
-  return '<div class="tw"><table><thead><tr><th>标的</th><th>名称</th><th>持股</th><th>成本</th><th>现价</th><th>当日</th><th>浮盈</th><th>盈亏额</th><th>市值</th><th>档位</th><th>买入日</th><th>止盈价</th><th>清仓价</th></tr></thead><tbody>'+
+  return '<div class="tw"><table><thead><tr><th>标的</th><th>名称</th><th>持股</th><th>成本价</th><th>现价</th><th>当日</th><th>浮盈</th><th>盈亏额</th><th>市值</th><th>档位</th><th>买入日</th><th>止盈价</th><th>清仓价</th></tr></thead><tbody>'+
     ps.map(p=>{const g=(p.last/p.avg-1)*100, lv=pl[p.code]||{};
-      return `<tr><td>${p.code}</td><td>${p.name}</td><td>${nf(p.shares,0)}</td><td>${nf(p.avg,3)}</td><td>${nf(p.last,3)}</td><td class="${cls(p.last_chg)}">${pct(p.last_chg)}</td><td class="${cls(g)}">${pct(g)}</td><td class="${cls(g)}">${(p.last-p.avg)*p.shares>=0?'+':'-'}¥${nf(Math.abs((p.last-p.avg)*p.shares),0)}</td><td>${money(p.shares*p.last)}</td><td><span class="badge lot">${p.lots}/${S.meta.rule.maxl} 档</span></td><td>${p.buy_date||'—'}</td><td>${nf(p.avg*1.15,3)}</td><td>${nf(lv.exit_price,3)}</td></tr>`}).join('')+
+      return `<tr style="cursor:pointer" ${pdAttr(Object.assign({}, p, {pool:'红利'}))}><td>${p.code}</td><td>${p.name}</td><td>${nf(p.shares,0)}</td><td>${nf(p.avg,3)}</td><td>${nf(p.last,3)}</td><td class="${cls(p.last_chg)}">${pct(p.last_chg)}</td><td class="${cls(g)}">${pct(g)}</td><td class="${cls(g)}">${(p.last-p.avg)*p.shares>=0?'+':'-'}¥${nf(Math.abs((p.last-p.avg)*p.shares),0)}</td><td>${money(p.shares*p.last)}</td><td><span class="badge lot">${p.lots}/${S.meta.rule.maxl} 档</span></td><td>${p.buy_date||'—'}</td><td>${nf(p.avg*1.15,3)}</td><td>${nf(lv.exit_price,3)}</td></tr>`}).join('')+
     '</tbody></table></div>';
 }
 function planRows(){

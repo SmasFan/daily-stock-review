@@ -3,7 +3,7 @@
 """一周冲刺模拟盘（sim_sprint）· 单账户激进短线
 
 目标：一周 ≥ +10%（尽力而为，市场不保证）。
-玩法：自动选股重仓（--auto，市价进），cron 每2分钟（sim_intraday_scan.sh）自动 scan 执行
+玩法：自动选股（--auto，生成次日计划），cron 每2分钟（sim_intraday_scan.sh）自动 scan 执行
       移动止盈/目标止盈/硬止损；盘前/收盘自动跑 --auto 补仓。
 建仓闸门：大盘闸门 block 时不建仓；个股消息面回避、外部强利空不碰；LLM 成交前复核。
 
@@ -14,7 +14,7 @@
        现价 ≤ 成本 -6.5% → 硬止损
 命令：
   python3 sim_sprint.py --init
-  python3 sim_sprint.py --auto                       # 自动选股建仓（推荐，过大盘闸门+LLM复核）
+  python3 sim_sprint.py --auto                       # 自动生成次日计划（推荐，过大盘闸门+LLM复核）
   python3 sim_sprint.py --auto --dry                 # 演练：只打印不下单
   python3 sim_sprint.py --buy 601138 [frac=0.5]     # 市价买（现金×frac，手工）
   python3 sim_sprint.py --sell 601138                # 市价全清
@@ -27,14 +27,15 @@ import argparse
 import json
 import os
 import sys
-import time
+
+from src import sim_execution as ex
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE_DIR)
 sys.path.insert(0, os.path.join(BASE_DIR, "src"))
 DATA_DIR = os.path.join(BASE_DIR, "data")
 STATE = os.path.join(DATA_DIR, "sim_sprint.json")
-START_CASH = 50000.0
+START_CASH = 20000.0
 
 RULE = {
     "label": "一周冲刺",
@@ -81,7 +82,7 @@ def gate(st, date, hms, tasks):
 
 
 def now_ts():
-    return time.strftime("%Y-%m-%d %H:%M:%S")
+    return ex.now_cn().strftime("%Y-%m-%d %H:%M:%S")
 
 
 def load():
@@ -120,57 +121,64 @@ def equity(st):
 def _quote(codes):
     from src import data_provider as dp
     try:
-        return dp.fetch_quotes(sorted(codes))
+        return dp.fetch_quotes(sorted(codes), execution=True)
     except Exception as e:
         print("快照失败:", e)
         return {}
 
 
-def do_buy(st, code, frac, llm=None):
-    q = _quote([code]).get(code)
-    if not q or not q.get("price"):
-        print("无行情", code)
-        return
+def do_buy(st, code, frac, llm=None, *, quote=None):
+    if (not ex.in_session() or len(st["positions"]) >= RULE["max_pos"]
+            or any(p["code"] == code for p in st["positions"])):
+        return False
+    q = quote if quote is not None else _quote([code]).get(code)
+    date, hms = now_ts().split()
+    if not ex.can_fill(code, q, date, hms, "buy"):
+        return False
     px = q["price"]
-    budget = min(st["cash"] * frac, st["cash"] * 0.98)
-    shares = int(budget / px / 100) * 100
+    budget = st["cash"] * min(frac, RULE["max_frac"])
+    shares = ex.buy_quantity(code, px, budget, RULE["buy_fee"])
     if shares <= 0:
         print("预算不足", code)
-        return
+        return False
     cost = shares * px
     fee = cost * RULE["buy_fee"]
     st["cash"] -= cost + fee
     st["positions"].append({
         "code": code, "name": q.get("name") or code,
         "shares": shares, "cost": round(px, 3),
-        "buy_time": now_ts(), "peak": px,
+        "buy_time": f"{date} {hms}", "buy_date": date, "peak": px,
         "last": px, "last_chg": q.get("change"),
         "stop": round(px * (1 + RULE["hard_stop"]), 3),
     })
-    st["trades"].append({"action": "buy", "ts": now_ts(), "code": code,
+    st["trades"].append({"action": "buy", "ts": f"{date} {hms}", "code": code,
                          "name": q.get("name") or code, "price": round(px, 3),
                          "shares": shares, "reason": "AI冲刺建仓", "llm": llm})
     print("买入 %s %s股 @%.2f 现金剩余%.0f" % (code, shares, px, st["cash"]))
+    return True
 
 
-def do_sell(st, code, reason, px=None, llm=None):
+def do_sell(st, code, reason, llm=None, *, quote=None):
     pos = next((p for p in st["positions"] if p["code"] == code), None)
-    if not pos:
-        return
-    if px is None:
-        q = _quote([code]).get(code)
-        px = (q or {}).get("price") or pos["last"] or pos["cost"]
+    if not pos or not ex.in_session():
+        return False
+    q = quote if quote is not None else _quote([code]).get(code)
+    date, hms = now_ts().split()
+    if not ex.sellable(pos, date) or not ex.can_fill(code, q, date, hms, "sell"):
+        return False
+    px = q["price"]
     proceeds = pos["shares"] * px
     fee = proceeds * RULE["sell_fee"]
-    pnl = proceeds - fee - pos["shares"] * pos["cost"]
+    pnl = proceeds - fee - pos["shares"] * pos["cost"] * (1 + RULE["buy_fee"])
     pnl_pct = (px / pos["cost"] - 1) * 100
     st["cash"] += proceeds - fee
     st["positions"] = [p for p in st["positions"] if p["code"] != code]
-    st["trades"].append({"action": "sell", "ts": now_ts(), "code": code,
+    st["trades"].append({"action": "sell", "ts": f"{date} {hms}", "code": code,
                          "name": pos["name"], "price": round(px, 3),
                          "shares": pos["shares"], "pnl": round(pnl, 2),
                          "pnl_pct": round(pnl_pct, 2), "reason": reason, "llm": llm})
     print("卖出 %s @%.2f (%+.2f%%) %s" % (pos["name"], px, pnl_pct, reason))
+    return True
 
 
 def _gate():
@@ -179,7 +187,7 @@ def _gate():
         import sim_live as S
         st = S.load_state()
         return S.market_gate(S.load_json("review_data.json") or {},
-                             state=st, date=time.strftime("%Y-%m-%d"))
+                             state=st, date=now_ts()[:10])
     except Exception as e:
         print("  [gate] 读取失败(按 open 处理): %s" % str(e)[:80])
         return "open", "闸门不可用"
@@ -209,30 +217,29 @@ def _news_avoid():
 
 
 def auto_pick(st, dry=False):
-    """自动选股建仓：冲刺盘此前只有人工 --buy，平仓后永久空转。
+    """生成下一交易日的计划，盘中巡检按新鲜行情执行。"""
+    from sim_live import reviewed_items
 
-    选股口径（激进：取最强）：
-      review 候选（strong_buy/buy + 强势多头/多头排列）→ 评分 + 外部因子 排序
-      → 过滤消息面回避 → 过大盘闸门 → LLM 成交前复核 → 市价建仓
-    约束：最多 max_pos(2) 只、单笔 ≤ 现金 50%
-    """
     if len(st["positions"]) >= RULE["max_pos"]:
-        print("已有 %d 只持仓（上限%d），不新建" % (len(st["positions"]), RULE["max_pos"]))
         return 0
-    gate, gwhy = _gate()
-    if gate == "block":
-        print("  [gate] 大盘闸门 block（%s）→ 冲刺盘不建仓" % gwhy[:60])
-        _msg = "闸门 block（%s）→ 跳过自动建仓" % gwhy[:60]
-        _logs = st.setdefault("log", [])
-        _today = time.strftime("%Y-%m-%d")
-        if not any(l.get("msg") == _msg and str(l.get("ts", "")).startswith(_today) for l in _logs):
-            _logs.append({"ts": now_ts(), "msg": _msg})
-        return 0
+    date = now_ts()[:10]
     try:
         with open(os.path.join(DATA_DIR, "review_data.json"), encoding="utf-8") as f:
-            items = (json.load(f).get("items") or [])
-    except Exception as e:
-        print("无 review_data:", str(e)[:60]); return 0
+            review = json.load(f)
+        review, asof = reviewed_items(review, date, ex.previous_session(date))
+    except (OSError, ValueError) as err:
+        print("无有效复盘数据:", err)
+        return 0
+    if not asof:
+        print("复盘行情过期，跳过冲刺计划")
+        return 0
+    market_gate, why = _gate()
+    if market_gate == "block":
+        print("冲刺计划被大盘闸门拦截:", why)
+        if not dry:
+            st["plan"] = []
+        return 0
+    items = review["items"]
     held = {p["code"] for p in st["positions"]}
     avoid = _news_avoid()
     cands = []
@@ -254,73 +261,89 @@ def auto_pick(st, dry=False):
     cands.sort(key=lambda x: -x["_rank"])
     if not cands:
         print("  [auto] 无合格候选（信号/趋势/消息面/外部因子过滤后）")
+        if not dry:
+            st["plan"] = []
         return 0
     slots = RULE["max_pos"] - len(st["positions"])
     picks = cands[:slots]
     print("  [auto] 候选 %d 只 → 取前 %d：%s" % (
         len(cands), len(picks), ", ".join("%s(%d分 外部%+.1f)" % (
             p.get("name"), p.get("score") or 0, p["_eb"]) for p in picks)))
-    # LLM 成交前复核（复用 sim_live 闸门）
-    _d = time.strftime("%Y-%m-%d"); _t = time.strftime("%H:%M:%S")
-    tasks = []
-    for p in picks:
-        q = _quote([p["code"]]).get(p["code"]) or {}
-        tasks.append({"id": "sprint|auto|%s|buy" % p["code"], "action": "buy",
-                      "code": p["code"], "name": p.get("name"),
-                      "px": q.get("price") or p.get("close") or 0,
-                      "chg": q.get("change"),
-                      "buy_below": q.get("price") or p.get("close") or 0,
-                      "why": "冲刺盘自动选股（%d分 %s 趋势%s 外部%+.1f）" % (
-                          p.get("score") or 0, p.get("signal"), p.get("trend_status"), p["_eb"]),
-                      "sector": p.get("sector"), "trend": p.get("trend_status"),
-                      "score": p.get("score"), "signal": p.get("signal")})
-    dec = gate_dec = {}
-    try:
-        if tasks and _llm_gate is not None:
-            dec = _llm_gate(st, _d, _t, tasks)
-    except Exception as e:
-        print("  [llm][gate] 异常(放行): %s" % str(e)[:80])
-    done = 0
-    for p in picks:
-        d = dec.get("sprint|auto|%s|buy" % p["code"]) or {}
-        if d.get("verdict") == "avoid":
-            print("  🧠 LLM否决建仓 %s：%s" % (p.get("name"), d.get("note") or ""))
-            st.setdefault("log", []).append({"ts": now_ts(),
-                                            "msg": "LLM 否决建仓 %s：%s" % (
-                                                p.get("name"), d.get("note") or "")})
-            continue
-        if dry:
-            print("  [dry] 建仓 %s（%d分）" % (p.get("name"), p.get("score") or 0))
-            done += 1
-            continue
-        before = st["cash"]
-        do_buy(st, p["code"], RULE["max_frac"], llm=d)
-        if st["cash"] < before:
-            done += 1
-            st.setdefault("signals", []).append({
-                "ts": now_ts(), "code": p["code"], "name": p.get("name"),
-                "score": p.get("score"), "signal": p.get("signal"),
-                "trend": p.get("trend_status"), "ext": round(p["_eb"], 2),
-                "llm": d.get("note"), "why": "自动选股建仓"})
-    return done
+    pending = [{"code": p["code"], "name": p.get("name") or p["code"], "asof": asof,
+                "close": p.get("close"), "score": p.get("score"), "signal": p.get("signal"),
+                "trend": p.get("trend_status"), "sector": p.get("sector"), "status": "wait"}
+               for p in picks if p.get("close")]
+    if not dry:
+        st["plan"] = pending
+    return len(pending)
 
+
+def execute_plan(st, quotes, date, hms):
+    from sim_live import gate_pos_of
+
+    pending = [p for p in st.get("plan", []) if p.get("status") == "wait"]
+    if not pending or len(st["positions"]) >= RULE["max_pos"]:
+        return
+    prior = ex.previous_session(date)
+    if not prior:
+        return
+    for p in pending:
+        if p["asof"] < prior:
+            p["status"] = "expired"
+    due = [p for p in pending if p["asof"] == prior]
+    if not due:
+        return
+    market_gate, _ = _gate()
+    fraction = RULE["max_frac"] * gate_pos_of(market_gate)
+    if fraction <= 0:
+        return
+    tasks = []
+    for p in due:
+        code = p["code"]
+        q = quotes.get(code)
+        if not ex.can_fill(code, q, date, hms, "buy"):
+            continue
+        prior_close = q.get("prevClose") or p["close"]
+        if max(q.get("open") or q["price"], q["price"]) > prior_close * 1.03:
+            p["status"] = "skip_gap"
+            continue
+        tasks.append({"id": f"sprint|sprint|{code}|buy", "action": "buy", "code": code,
+                      "name": p["name"], "px": q["price"], "chg": q.get("change"),
+                      "buy_below": q["price"], "why": "次日确认冲刺计划",
+                      "sector": p["sector"], "trend": p["trend"], "score": p["score"]})
+    decisions = gate(st, date, hms, tasks)
+    for task in tasks:
+        code = task["code"]
+        pl = next(p for p in due if p["code"] == code)
+        decision = decisions.get(task["id"]) or {}
+        if decision.get("verdict") == "avoid":
+            pl["status"] = "skip_veto"
+        elif do_buy(st, code, fraction, llm=decision, quote=quotes[code]):
+            pl["status"] = "filled"
+            st.setdefault("signals", []).append({
+                "ts": now_ts(), "code": code, "name": pl["name"], "score": pl["score"],
+                "signal": pl["signal"], "trend": pl["trend"], "llm": decision.get("note"),
+                "why": "次日确认冲刺计划"})
 
 def do_scan(st):
     """巡检持仓两阶段：先扫出卖出候选 → LLM 复核 → 落账。
 
     硬止损强制成交（LLM 只能确认）；目标止盈/移动止盈可被 LLM 否决改为继续持有。
     """
-    if not st["positions"]:
-        print("sprint 无持仓")
+    if not ex.in_session():
         return
-    codes = [p["code"] for p in st["positions"]]
+    st.setdefault("meta", {})["updated"] = now_ts()
+    codes = {p["code"] for p in st["positions"]}
+    codes.update(p["code"] for p in st.get("plan", []) if p.get("status") == "wait")
+    if not codes:
+        save(st)   # 空仓也写心跳，健康巡检据此判断巡检在跑
+        return
     quotes = _quote(codes)
-    date = time.strftime("%Y-%m-%d")
-    hms = time.strftime("%H:%M:%S")
+    date, hms = now_ts().split()
     cands = []          # (pos, px, gain, reason, hard)
     for pos in list(st["positions"]):
         q = quotes.get(pos["code"])
-        if not q or not q.get("price"):
+        if not ex.fresh_quote(q, date, hms):
             continue
         px = q["price"]
         pos["last"] = px
@@ -337,12 +360,8 @@ def do_scan(st):
         elif peak_gain >= RULE["trail_peak"] * 100 and \
                 pos["peak"] - px >= pos["peak"] * RULE["trail_drop"]:
             reason = "移动止盈(峰值%+.1f%%回落)" % peak_gain
-        if reason:
+        if reason and ex.sellable(pos, date) and ex.can_fill(pos["code"], q, date, hms, "sell"):
             cands.append({"pos": pos, "px": px, "gain": gain, "reason": reason, "hard": hard})
-    if not cands:
-        save(st)
-        print("sprint 巡检 %s：无触发" % hms)
-        return
     # LLM 风控复核（一次批量）
     tasks = []
     for c in cands:
@@ -370,7 +389,8 @@ def do_scan(st):
             print("🧠 LLM否决卖出 %s：%s（继续持有）" % (pos["name"], d.get("note") or ""))
             continue
         note = "｜LLM:%s" % (d.get("note") or "") if d.get("note") else ""
-        do_sell(st, pos["code"], c["reason"] + note, c["px"], llm=d)
+        do_sell(st, pos["code"], c["reason"] + note, llm=d, quote=quotes[pos["code"]])
+    execute_plan(st, quotes, date, hms)
     save(st)
 
 
@@ -378,7 +398,7 @@ def do_review(st, date):
     """收盘净值曲线（市值按最后现价/成本）。"""
     for p in st["positions"]:
         p["last_close"] = p.get("last") or p["cost"]
-    eq = st["cash"] + sum(p["shares"] * p["cost"] for p in st["positions"])
+    eq = equity(st)
     curve = st["equity_curve"]
     curve = [x for x in curve if x["date"] != date]
     prev = curve[-1]["equity"] if curve else START_CASH
@@ -412,7 +432,7 @@ def main():
     ap.add_argument("--buy", default=None, help="code 市价买入")
     ap.add_argument("--frac", type=float, default=0.5, help="买入仓位比例(默认0.5)")
     ap.add_argument("--sell", default=None, help="code 市价卖出")
-    ap.add_argument("--auto", action="store_true", help="自动选股建仓（过大盘闸门+LLM复核）")
+    ap.add_argument("--auto", action="store_true", help="自动生成次日计划（过大盘闸门+LLM复核）")
     ap.add_argument("--dry", action="store_true", help="--auto 演练：只打印不下单")
     ap.add_argument("--scan", action="store_true")
     ap.add_argument("--review", action="store_true")
@@ -422,14 +442,17 @@ def main():
 
     if args.init or not load():
         save(new_state())
-        print("冲刺模拟盘初始化：5万 单账户 · 集中≤2只 · 移动止盈/目标止盈+18%/硬止损-6.5%")
+        print("冲刺模拟盘初始化：2万 单账户 · 集中≤2只 · 移动止盈/目标止盈+18%/硬止损-6.5%")
         return
     st = load()
     if args.buy:
+        if not ex.in_session():
+            print("非交易时段")
+            return
         if len(st["positions"]) >= RULE["max_pos"]:
             print("已达持仓上限%d只，先卖再买" % RULE["max_pos"])
             return
-        _d = time.strftime("%Y-%m-%d"); _t = time.strftime("%H:%M:%S")
+        _d, _t = now_ts().split()
         _q = _quote([args.buy]).get(args.buy) or {}
         _it = _ctx(args.buy)
         _tid = "sprint|sprint|%s|buy" % args.buy
@@ -448,7 +471,7 @@ def main():
             save(st)
             print("🧠 LLM 否决买入：%s（不建仓）" % (_dec.get("note") or ""))
             return
-        do_buy(st, args.buy, args.frac, llm=_dec or None)
+        do_buy(st, args.buy, args.frac, llm=_dec or None, quote=_q)
         save(st)
         do_status(st)
         return
@@ -460,14 +483,14 @@ def main():
     if args.auto:
         n = auto_pick(st, dry=args.dry)
         save(st)
-        print("自动建仓 %d 笔" % n)
+        print("冲刺计划 %d 条" % n)
         do_status(st)
         return
     if args.scan:
         do_scan(st)
         return
     if args.review:
-        do_review(st, args.date or time.strftime("%Y-%m-%d"))
+        do_review(st, args.date or now_ts()[:10])
         return
     if args.status:
         do_status(st)

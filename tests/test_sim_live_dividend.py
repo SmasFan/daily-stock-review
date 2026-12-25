@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
-"""全池红利账户（2026-11-12）：5 万口径派生，只读、不参与评分下单。"""
+"""全池红利账户（2026-11-12）：2 万口径派生，只读、不参与评分下单。"""
 import json
 import os
 import unittest
 
+import sim_dividend as D
 import sim_live as S
 
 
@@ -18,14 +19,14 @@ class TestDividendAccount(unittest.TestCase):
         with open(path, "r", encoding="utf-8") as f:
             cls.src = json.load(f)
 
-    def test_5w_capital_and_scale(self):
+    def test_2w_capital_and_scale(self):
         a = S.dividend_account()
         self.assertIsNotNone(a)
         self.assertEqual(a["key"], "dividend")
         self.assertEqual(a["label"], "红利")
-        self.assertEqual(a["start_cash"], 50000.0)
+        self.assertEqual(a["start_cash"], 20000.0)
         scale = a["meta"]["scale"]
-        self.assertAlmostEqual(scale, 50000.0 / self.src["meta"]["start_cash"], places=6)
+        self.assertAlmostEqual(scale, 20000.0 / self.src["meta"]["start_cash"], places=6)
         # 现金、净值按同一比例缩放
         self.assertAlmostEqual(a["cash"], self.src["cash"] * scale, places=1)
         self.assertAlmostEqual(a["equity"], (self.src["cash"] + sum(
@@ -48,18 +49,21 @@ class TestDividendAccount(unittest.TestCase):
 
     def test_plan_contains_current_pool(self):
         a = S.dividend_account()
-        codes = [r["code"] for r in a["plan"]]
-        self.assertIn("601985", codes)       # 2026-11-12 换入中国核电
-        self.assertNotIn("601000", codes)    # 唐山港已剔除
-        self.assertIn("601988", codes)
-        self.assertIn("601398", codes)
-        self.assertIn("601225", codes)
+        pool_codes = [c for c, _ in D.POOL]
+        self.assertIn("601985", pool_codes)       # 2026-11-12 换入中国核电
+        self.assertNotIn("601000", pool_codes)    # 唐山港已剔除
+        self.assertIn("601988", pool_codes)
+        self.assertIn("601398", pool_codes)
+        self.assertIn("601225", pool_codes)
+        # 重置账本后 plan 可为空；非空时只能包含当前池标的
+        for row in a["plan"]:
+            self.assertIn(row["code"], pool_codes)
 
     def test_normalize_state_injects_without_touching_real_accounts(self):
         st = S.load_state()
         acc = st["pools"]["all"]["accounts"]
         self.assertIn("dividend", acc)
-        self.assertEqual(acc["dividend"]["start_cash"], 50000.0)
+        self.assertEqual(acc["dividend"]["start_cash"], 20000.0)
         # 派生账户不能混进评分/共识下单循环
         keys = [k for k, _, _ in S.all_books(st, "all")]
         self.assertNotIn("dividend", keys)

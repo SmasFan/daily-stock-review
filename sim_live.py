@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """实时模拟炒股 · 全池盘中触发引擎（v5，2026-11-10 起）
 
-只保留全池(all)：3 个真实独立账户（激进/稳健/严守纪律，各 5 万）+ 合并·共识账户。
+只保留全池(all)：3 个真实独立账户（激进/稳健/严守纪律，各 2 万）+ 合并·共识账户。
 原「6股精选(six)」池已停用：不再建账、不再巡检、不再展示，旧数据里的 six 账本会被
 load_state() 自动清掉。合并净值 = 池内三账户加权合成。
 
@@ -23,17 +23,20 @@ LLM 层（--plan 时自动）:
   - 个股评审: 候选股画像 + 宏观 → LLM 批量评审，回避股不入计划
 """
 import argparse
+from datetime import datetime, timedelta
 import json
 import os
 import sys
 import time
+
+from src import sim_execution as ex
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE_DIR)
 sys.path.insert(0, os.path.join(BASE_DIR, "src"))
 DATA_DIR = os.path.join(BASE_DIR, "data")
 STATE_FILE = os.path.join(DATA_DIR, "sim_live.json")
-CASH_START = 50000.0
+CASH_START = 20000.0
 # 触碰容差：现价 ≤ 买点×(1+容差) 即视为回踩触发（避免差一分钱漏单），可用 SIM_TOUCH_TOL 覆盖
 TOUCH_TOL = float(os.environ.get("SIM_TOUCH_TOL", "0.002"))
 # 宏观利多但市场宽度极弱 → 背离降档（政策面与盘面背离，追多风险高）：
@@ -142,7 +145,7 @@ ACCOUNTS = {
         "rules": ["只做 ≥76分 多头/强势多头", "+5%后保本（止损抬到成本）",
                   "+10% 止盈", "大盘非多头或广度弱不进"],
     },
-    # 2026-11-12：红利策略作为第 4 个策略账户进入全池（5 万口径，派生自 sim_dividend.py 账本）
+    # 2026-11-12：红利策略作为第 4 个策略账户进入全池（2 万口径，派生自 sim_dividend.py 账本）
     "dividend": {
         "label": "红利", "icon": "coins", "badge": "#0f766e", "kind": "dividend",
         "budget_frac": 0.0, "max_pos": 10, "cash_reserve": 0.0,
@@ -157,11 +160,14 @@ ACCOUNTS = {
 
 REAL_ACCOUNTS = ["aggressive", "balanced", "disciplined"]
 
-# 合并账户（共识策略 A）：真账户 5 万独立下单，不自建计划，而是汇总三个子策略的计划：
+# 合并账户（共识策略 A）：真账户 2 万独立下单，不自建计划，而是汇总三个子策略的计划：
 #   入场：任一子策略出价即挂单（取最浅回踩线）；仓位按「共识数」加权（1个8% / 2个13% / 3个20%）
 #   风控：止損取最严（最高）、止盈取最先到（最低）、任一子策略大盘闸门 block 则不开新仓
 MIX_KEY = "mix"
-MIX_CFG = {"key": MIX_KEY, "label": "合并·共识", "max_pos": 6}
+MIX_CFG = {"key": MIX_KEY, "label": "合并·共识", "max_pos": 6, "cash_reserve": 0.10}
+MIX_MIN_VOTES = min(3, max(1, int(os.environ.get("SIM_MIX_MIN_VOTES", "2"))))
+SECTOR_CAP = 0.40
+LOSS_PAUSE_DAYS = 7
 MIX_SIZE = {1: 0.08, 2: 0.13, 3: 0.20}
 SUB_ACCOUNTS = list(REAL_ACCOUNTS)
 
@@ -170,7 +176,7 @@ SUB_ACCOUNTS = list(REAL_ACCOUNTS)
 
 
 def now_ts():
-    return time.strftime("%Y-%m-%d %H:%M:%S")
+    return ex.now_cn().strftime("%Y-%m-%d %H:%M:%S")
 
 
 def load_json(name):
@@ -236,12 +242,12 @@ def normalize_state(st):
             acc[DIVIDEND_KEY] = dv
         mx = b.setdefault("mix", {})
         # 旧版 mix = 被动加权指数（只有 equity_curve/daily_log/regime/meta，无现金）
-        # → 归档为 meta.index_archive，本账户改为真实 5 万共识账户（与三子账户平行独立）
+        # → 归档为 meta.index_archive，本账户改为真实 2 万共识账户（与三子账户平行独立）
         if "cash" not in mx:
             archive = {"equity_curve": mx.get("equity_curve") or [],
                        "daily_log": mx.get("daily_log") or [],
                        "regime": mx.get("regime") or [],
-                       "note": "旧版被动加权指数（三账户按档位权重合成），非真实账户；新版起独立 5 万共识账户"}
+                       "note": "旧版被动加权指数（三账户按档位权重合成），非真实账户；新版起独立 2 万共识账户"}
             fresh = new_account(MIX_KEY, MIX_CFG)
             fresh["label"] = MIX_CFG["label"]
             fresh["meta"] = dict(mx.get("meta") or {})
@@ -346,19 +352,19 @@ def equity_of(acct):
     return acct["cash"] + sum(p["shares"] * (p.get("last_close") or p["cost"]) for p in acct["positions"])
 
 
-# ---------------- 红利策略账户（2026-11-12：全池第 4 个策略，5 万本金口径） ----------------
-# 红利池的真实交易在 sim_dividend.py 里跑（10 万本金、10 只标的、MA20 回踩 + MA60 清仓）。
-# 全池页要与其他三个策略同台比较，因此按 5 万本金等比例派生一份只读账本：
+# ---------------- 红利策略账户（2026-11-12：全池第 4 个策略，2 万本金口径） ----------------
+# 红利池的真实交易在 sim_dividend.py 里跑（2 万本金、10 只标的、MA20 回踩 + MA60 清仓）。
+# 全池页要与其他三个策略同台比较，因此按 2 万本金等比例派生一份只读账本：
 #   · 收益率与红利池完全一致（同一笔交易、同一时间点，只按 scale 缩放金额）
 #   · 该账户不进入 all_books() 循环，也不会被 sim_live 的下单逻辑写入
 DIVIDEND_KEY = "dividend"
-DIVIDEND_START = 50000.0
+DIVIDEND_START = 20000.0
 DIVIDEND_FILE = os.path.join(DATA_DIR, "sim_dividend.json")
 EXTRA_DISPLAY = (DIVIDEND_KEY,)
 
 
 def dividend_account():
-    """把 data/sim_dividend.json 按 5 万本金缩放成 sim_live 账户结构；读不到返回 None。"""
+    """把 data/sim_dividend.json 按 2 万本金缩放成 sim_live 账户结构；读不到返回 None。"""
     if not os.path.exists(DIVIDEND_FILE):
         return None
     try:
@@ -367,7 +373,7 @@ def dividend_account():
     except Exception:
         return None
     meta = d.get("meta") or {}
-    start = float(meta.get("start_cash") or 100000.0)
+    start = float(meta.get("start_cash") or 20000.0)
     sc = DIVIDEND_START / start if start else 1.0
 
     def _n(v, dflt=0.0):
@@ -421,7 +427,7 @@ def dividend_account():
         "daily_log": d.get("daily_log") or [], "review_log": [], "miss_log": [], "llm_log": [],
         "equity": round(eq, 2),
         "meta": {"derived": True, "source": "data/sim_dividend.json", "scale": sc,
-                 "source_start": start, "note": "红利池账本按 5 万口径等比例派生，交易在 sim_dividend.py 执行"},
+                 "source_start": start, "note": "红利池账本按 2 万口径等比例派生，交易在 sim_dividend.py 执行"},
     }
 
 
@@ -842,35 +848,46 @@ def index_metrics(code="sh000001", count=70):
         return {}
 
 
-def account_regime(acct):
-    """组合层面环境（v4.1）：看自己近 20 日回撤与连亏，不看大盘方向。
-
-    回测结论（2026-07-17~11-13）：
-      健康期（chop）稳健基准 +6.9%，组合自适应只 +3.5%（因为波动目标化降了仓）；
-      但在自身开始回撤时熔断及时，整体 MDD 3.0% 优于固定参数的 3.5%。
-    规则：回撤 ≥ ACCT_DD_HALF → 仓位 ×0.6 + 门槛 +4；
-         回撤 ≥ ACCT_DD_STOP 或 连亏 ≥ ACCT_LOSS_STREAK 笔 → 暂停开新仓。
-    """
-    curve = acct.get("equity_curve") or []
-    if len(curve) < 21:
-        return {"regime": "warmup", "pos": 1.0, "score": 0, "why": "样本不足"}
+def account_regime(acct, date=None):
+    """独立检查净值回撤和已实现连亏，冷却后从到期日重新计数。"""
+    date = date or now_ts()[:10]
+    curve = [c for c in (acct.get("equity_curve") or []) if c["date"] <= date]
     eq = [float(c.get("equity") or 0) for c in curve[-21:]]
-    peak = max(eq) or 0.0
+    peak = max(eq, default=0) if len(eq) >= 21 else 0
     dd = (peak - eq[-1]) / peak * 100.0 if peak else 0.0
-    trades = [t for t in (acct.get("trades") or []) if t.get("action") == "sell"]
+    resume = None
     streak = 0
-    for t in reversed(trades):
-        if (t.get("pnl") or 0) < 0:
-            streak += 1
-        else:
-            break
-    if dd >= ACCT_DD_STOP or streak >= ACCT_LOSS_STREAK:
-        return {"regime": "broken", "pos": 0.0, "score": 99,
-                "why": "近20日回撤%.1f%%/连亏%d笔→暂停开仓" % (dd, streak)}
+    for trade in acct.get("trades") or []:
+        closed = trade.get("date") or (trade.get("ts") or "")[:10]
+        if trade.get("action") != "sell" or not closed or closed > date:
+            continue
+        if resume and closed < resume:
+            continue
+        streak = streak + 1 if (trade.get("pnl") or 0) < 0 else 0
+        if streak >= ACCT_LOSS_STREAK:
+            resume = (datetime.fromisoformat(closed) + timedelta(days=LOSS_PAUSE_DAYS)).date().isoformat()
+            streak = 0
+    if dd >= ACCT_DD_STOP or (resume and date < resume):
+        why = ("近20日回撤%.1f%%→暂停开仓" % dd if dd >= ACCT_DD_STOP
+               else "连亏%d笔→暂停开仓至%s" % (ACCT_LOSS_STREAK, resume))
+        return {"regime": "broken", "pos": 0.0, "score": 99, "why": why}
     if dd >= ACCT_DD_HALF:
         return {"regime": "drawdown", "pos": 0.6, "score": 4,
                 "why": "近20日回撤%.1f%%→降仓" % dd}
+    if len(eq) < 21:
+        return {"regime": "warmup", "pos": 1.0, "score": 0, "why": "净值样本不足"}
     return {"regime": "healthy", "pos": 1.0, "score": 0, "why": "组合健康"}
+
+
+def reviewed_items(review, date, prior, *, intraday=False):
+    """用信号交易日校验复盘，生成文件的时间不能替代行情日期。"""
+    valid_dates = {prior} - {None}
+    stamp = review.get("generatedAt") or ""
+    if intraday or stamp[:10] == date and stamp[11:16] >= "15:00":
+        valid_dates.add(date)
+    items = [item for item in review.get("items") or [] if item.get("date") in valid_dates]
+    asof = max((item["date"] for item in items), default=None)
+    return {**review, "items": [it for it in items if it["date"] == asof]}, asof
 
 
 def vol_target_pos(atr20):
@@ -1255,7 +1272,7 @@ def _strategy_bonus(key, it):
     return b
 
 
-def make_plan(state, review, asof, pool, skip_llm=False, log=True):
+def make_plan(state, review, asof, pool, skip_llm=False, log=True, *, same_session=False):
     """对单个池生成 3 账户回踩买点计划。"""
     items = review.get("items", []) or []
     pool_b = books(state, pool)
@@ -1279,7 +1296,6 @@ def make_plan(state, review, asof, pool, skip_llm=False, log=True):
     _rp = _rg.get("params") or {}
     _bias_add = float(_rp.get("bias") or 0)
     _tp_scale = float(_rp.get("tp") or 1.0)
-    _sl_scale = float(_rp.get("sl") or 1.0)
     if _rp:
         _budget_mul *= float(_rp.get("pos") or 0)
         _score_bonus += float(_rp.get("score") or 0)
@@ -1293,7 +1309,7 @@ def make_plan(state, review, asof, pool, skip_llm=False, log=True):
             acct_reg[key] = {"regime": "off", "pos": 1.0, "score": 0,
                              "vol_pos": 1.0, "why": "已关闭"}
             continue
-        _ar = account_regime(acc_b[key])
+        _ar = account_regime(acc_b[key], asof)
         _ar["vol_pos"] = vol_target_pos((_rg.get("inputs") or {}).get("atr20_cyb"))
         acct_reg[key] = _ar
         if _ar["regime"] != "healthy":
@@ -1323,7 +1339,7 @@ def make_plan(state, review, asof, pool, skip_llm=False, log=True):
                 continue
             _eb = ext_bonus(it, ext)
             # 外部强烈利空（≤-4.5，如"纳指跌+收益率升+VIX涨"三杀 AI算力）→ 个股门槛额外 +4
-            if (it.get("score") or 0) < cfg["min_score"] + _score_bonus + _ar["score"] + (-4 if _eb <= -4.5 else 0):
+            if (it.get("score") or 0) < cfg["min_score"] + _score_bonus + _ar["score"] + (4 if _eb <= -4.5 else 0):
                 continue
             if it.get("trend_status") not in ("强势多头", "多头排列"):
                 continue
@@ -1357,7 +1373,9 @@ def make_plan(state, review, asof, pool, skip_llm=False, log=True):
         acct = acc_b[key]
         cands = per_key.get(key, [])
         plan = []
-        for it in cands[:8]:
+        for it in cands:
+            if len(plan) >= 8:
+                break
             _rv = llm_rev.get(it.get("code"))
             if _rv and _rv.get("verdict") == "avoid":
                 acct["daily_log"].append({"date": asof, "kind": "plan",
@@ -1389,10 +1407,19 @@ def make_plan(state, review, asof, pool, skip_llm=False, log=True):
                 else:
                     buy_above = round(close * (1 + BREAKOUT_PREM), 3)
                 breakout_band = breakout_band_of(gate)
-            budget = round(CASH_START * cfg["budget_frac"] * _budget_mul
+            budget = round((acct.get("start_cash") or CASH_START) * cfg["budget_frac"] * _budget_mul
                            * acct_reg[key]["pos"] * acct_reg[key]["vol_pos"], 2)
+            if key == "disciplined" and (
+                    buy_below <= 0 or not ex.buy_quantity(it["code"], buy_below, budget, 0.0003)):
+                continue
+            if key == "disciplined" and buy_above and not ex.buy_quantity(
+                    it["code"], buy_above, budget, 0.0003):
+                buy_above, breakout_band = None, None
             plan.append({
                 "code": it["code"], "name": it.get("name"), "asof": asof,
+                "same_session": same_session, "sector": it.get("sector"),
+                "account_pos": acct_reg[key]["pos"], "market_pos": float(_rp.get("pos", 1.0)),
+                "vol_pos": acct_reg[key]["vol_pos"],
                 "score": it.get("score"), "signal": it.get("signal"),
                 "close": close, "buy_below": buy_below, "buy_above": buy_above,
                 "breakout_band": breakout_band,
@@ -1422,11 +1449,11 @@ def make_plan(state, review, asof, pool, skip_llm=False, log=True):
                                       "note": "[%s]%s：%d 单待盘中触发%s" % (
                                           POOL_LABEL[pool], cfg["label"], len(plan),
                                           _gate_note)})
-    make_mix_plan(state, pool, asof, gate, log)
+    make_mix_plan(state, pool, asof, gate, log, same_session=same_session)
     return {k: len(acc_b[k]["plan"]) for k in REAL_ACCOUNTS}
 
 
-def make_mix_plan(state, pool, asof, gate, log=True):
+def make_mix_plan(state, pool, asof, gate, log=True, *, same_session=False):
     """合并共识账户计划 = 汇总三子策略计划（A 方案）。
 
     - 候选：任一子策略 wait 单中的股票（合并账户已持仓的排除）
@@ -1436,6 +1463,10 @@ def make_mix_plan(state, pool, asof, gate, log=True):
     - 闸门：任一子策略该股 gate=block → 合并也不开（最保守）
     """
     mix = books(state, pool)["mix"]
+    regime = state.get("meta", {}).get("regime_now") or {}
+    market_pos = float((regime.get("params") or {}).get("pos", 1.0))
+    risk = account_regime(mix, asof) if ACCT_REGIME_ON else {"pos": 1.0, "score": 0}
+    vol_pos = vol_target_pos((regime.get("inputs") or {}).get("atr20_cyb")) if ACCT_REGIME_ON else 1.0
     held = {p["code"] for p in mix["positions"]}
     groups = {}
     for k in REAL_ACCOUNTS:
@@ -1448,9 +1479,15 @@ def make_mix_plan(state, pool, asof, gate, log=True):
     plan = []
     for code, lst in groups.items():
         n = len(lst)
+        if n < MIX_MIN_VOTES or risk["pos"] <= 0 or market_pos <= 0:
+            continue
         src = [pl for _, pl in lst]
+        if max((pl.get("score") or 0) for pl in src) < min(
+                ACCOUNTS[k]["min_score"] for k, _ in lst) + risk["score"]:
+            continue
         _bf = gate_pos_of(gate) if gate != "open" else 1.0
-        budget = round(CASH_START * MIX_SIZE.get(n, MIX_SIZE[1]) * _bf, 2)
+        budget = round((mix.get("start_cash") or CASH_START) * MIX_SIZE[n] * _bf
+                       * market_pos * risk["pos"] * vol_pos, 2)
         stops = [pl["stop_atr"] for pl in src if pl.get("stop_atr")]
         tps = [pl["tp"] for pl in src if pl.get("tp")]
         _aboves = [pl["buy_above"] for pl in src if pl.get("buy_above")]
@@ -1460,6 +1497,8 @@ def make_mix_plan(state, pool, asof, gate, log=True):
         blocked = any(gate_pos_of(pl.get("gate") or "open") <= 0 for pl in src)
         plan.append({
             "code": code, "name": src[0].get("name"), "asof": asof,
+            "same_session": same_session, "sector": src[0].get("sector"),
+            "account_pos": risk["pos"], "market_pos": market_pos, "vol_pos": vol_pos,
             "score": max((pl.get("score") or 0) for pl in src),
             "signal": src[0].get("signal"),
             "close": max((pl.get("close") or 0) for pl in src),
@@ -1468,7 +1507,7 @@ def make_mix_plan(state, pool, asof, gate, log=True):
             "breakout_band": breakout_band,
             "entry": "回踩+突破" if buy_above else "回踩",
             "stop_atr": round(max(stops), 3) if stops else None,
-            "stop_ma": None,
+            "stop_ma": max((pl.get("stop_ma") or 0 for pl in src), default=0) or None,
             "tp": round(min(tps), 3) if tps else None,
             "trail": next((pl.get("trail") for pl in src if pl.get("trail")), None),
             "be_at": next((pl.get("be_at") for pl in src if pl.get("be_at")), None),
@@ -1508,6 +1547,8 @@ def _review_ctx():
 
 def intraday_scan(state, date, hms):
     """盘中巡检两阶段：先只读扫描出买卖候选 → 一次批量 LLM 风控复核 → 落账。"""
+    if not ex.session_at(date, hms):
+        return 0, ["非交易时段"]
     from src import data_provider as dp
     all_codes = set()
     for pool in POOLS:
@@ -1518,54 +1559,54 @@ def intraday_scan(state, date, hms):
         return 0, ["无计划/持仓"]
     quotes = {}
     try:
-        quotes = dp.fetch_quotes(sorted(all_codes))
+        quotes = dp.fetch_quotes(sorted(all_codes), execution=True)
     except Exception as e:
         return 0, ["快照失败 %s" % e]
-    ctx = _review_ctx()
-    # 实时闸门：计划项的 gate 是【生成时固化】的，盘中宏观/宽度可能已变
-    # （如收盘 gate=reduce，次日开盘前宏观转"防御"→ 应变 block 停止开新仓）。
-    # 因此买入前用当前 review + 最新宏观重新评估。
-    live_gate, live_why = market_gate(load_json("review_data.json") or {},
-                                      state=state, date=date)
-    gate_changed = False
-    # 第一遍：只读扫描，收集候选（不落账）
+    try:
+        prior = ex.previous_session(date)
+    except Exception as e:
+        prior = None
+        print("  [calendar] 指数交易日取数失败:", e)
+    review, _ = reviewed_items(load_json("review_data.json") or {}, date, prior, intraday=True)
+    ctx = {item["code"]: item for item in review["items"]}
+    live_gate, live_why = market_gate(review, state=state, date=date)
+    regime = state.get("meta", {}).get("regime_now") or {}
+    live_market_pos = float((regime.get("params") or {}).get("pos", 1.0))
+    live_vol_pos = vol_target_pos((regime.get("inputs") or {}).get("atr20_cyb")) if ACCT_REGIME_ON else 1.0
+    # 重新读取成交时钟，避免取数或风控等待期间跨过收盘。
+    scan_time = now_ts()
+    if scan_time[:10] != date:
+        return 0, ["巡检已跨日"]
+    hms = scan_time[11:]
     probes, tasks = {}, []
     for pool in POOLS:
         for key, a, cfg in all_books(state, pool):
-            sells, buys, pnotes = _probe_account(pool, a, cfg, quotes, date, hms, ctx,
-                                                 live_gate=live_gate)
-            if gate_pos_of(live_gate) <= 0 and buys:
-                # 闸门关闭：丢弃全部买入候选（卖出/止损照常执行）
-                n_buys = len(buys)
-                stale = sorted({(b["pl"].get("gate") or "?") for b in buys})
-                if any(g != "block" for g in stale):
-                    gate_changed = True
-                for b in buys:
-                    pl = b["pl"]
-                    pl["gate"] = "block"          # 同步为实时闸门，避免下次再触发
-                    pl["gate_live"] = {"date": date, "ts": hms, "why": live_why}
+            sells, buys, notes = _probe_account(pool, a, cfg, quotes, date, hms, ctx,
+                                                live_gate=live_gate, prior=prior)
+            if not review["items"]:
                 buys = []
-                pnotes = list(pnotes) + ["⛔[%s]%s 实时闸门 block（%s）→ 拦截 %d 个买入候选（计划原 gate=%s）" % (
-                    POOL_LABEL[pool], cfg["label"], live_why, n_buys, ",".join(stale))]
-            elif buys and live_gate not in BREAKOUT_GATES:
-                # v3.12：盘中降档（caution/reduce）→ 关闭突破通道，只留回踩买点（弱市不追）
-                _drop = [b for b in buys if b.get("entry_type") == "突破"]
-                for b in _drop:
-                    b["pl"]["buy_above"] = None
-                if _drop:
-                    buys = [b for b in buys if b not in _drop]
-                    pnotes = list(pnotes) + ["⏸[%s]%s 实时闸门 %s → 关闭 %d 个突破买点（只留回踩）" % (
-                        POOL_LABEL[pool], cfg["label"], live_gate, len(_drop))]
-            probes[(pool, key)] = (a, cfg, sells, buys, pnotes)
+            for buy in buys:
+                pl = buy["pl"]
+                buy["budget"] = (
+                    pl["budget"]
+                    * min(1.0, gate_pos_of(live_gate) / gate_pos_of(pl.get("gate") or "open"))
+                    * min(1.0, live_market_pos / (pl.get("market_pos") or 1.0))
+                    * min(1.0, live_vol_pos / (pl.get("vol_pos") or 1.0))
+                )
+            probes[(pool, key)] = (sells, buys, notes)
             tasks.extend(sells)
             tasks.extend(buys)
     # 第二遍：成交前 LLM 风控（本轮候选合并 1 次请求）
     decisions = llm_trade_gate(state, date, hms, tasks) if tasks else {}
+    fill_time = now_ts()
+    if fill_time[:10] != date:
+        return 0, ["巡检已跨日"]
+    hms = fill_time[11:]
     total_fill, all_notes, veto_n = 0, [], 0
     for pool in POOLS:
         for key, a, cfg in all_books(state, pool):
-            ac, cfg2, sells, buys, pnotes = probes[(pool, key)]
-            n, notes, v = _apply_account(pool, ac, cfg2, quotes, date, hms,
+            sells, buys, pnotes = probes[(pool, key)]
+            n, notes, v = _apply_account(pool, a, cfg, quotes, date, hms,
                                          sells, buys, decisions)
             total_fill += n
             veto_n += v
@@ -1575,8 +1616,7 @@ def intraday_scan(state, date, hms):
         srcs = ",".join(sorted({(d or {}).get("src", "?") for d in decisions.values()})) or "-"
         print("  [llm][gate] 候选%d → 成交%d 否决%d（来源:%s）" % (
             len(tasks), total_fill, veto_n, srcs))
-    print("  [gate] 实时闸门 %s（%s）%s" % (
-        live_gate, live_why, "← 与计划不一致，已拦截买入" if gate_changed else ""))
+    print("  [gate] 实时闸门 %s（%s）" % (live_gate, live_why))
     return total_fill, all_notes
 
 
@@ -1607,17 +1647,16 @@ def _mark_miss(pool, acct, pl, low, date, hms, tol):
     return first
 
 
-def _probe_account(pool, acct, cfg, quotes, date, hms, ctx=None, live_gate=None):
+def _probe_account(pool, acct, cfg, quotes, date, hms, ctx=None, live_gate=None, *, prior=None):
     """第一遍：只读扫描（刷新持仓现价印记/漏单留痕），产出卖出与买入候选。"""
     ctx = ctx or {}
     sells, buys, notes = [], [], []
+    held = {p["code"] for p in acct["positions"]}
     for pos in acct["positions"]:
         q = quotes.get(pos["code"])
-        if not q:
+        if not ex.fresh_quote(q, date, hms):
             continue
-        px = q.get("price")
-        if not px:
-            continue
+        px = q["price"]
         prev = pos.get("prev_close") or pos["cost"]
         # 当日涨跌基准随行情刷新：pos.prev_close 建仓时记的是「买入日的前收」，
         # 跨日不更新会把多日涨跌当成当日（曾出现涨跌符号都反了的显示）。
@@ -1632,6 +1671,12 @@ def _probe_account(pool, acct, cfg, quotes, date, hms, ctx=None, live_gate=None)
         if px > pos.get("peak", pos["cost"]):
             pos["peak"] = px
         gain = (px / pos["cost"] - 1) * 100
+        it = ctx.get(pos["code"]) or {}
+        if not pos.get("sector") and it.get("sector"):
+            pos["sector"] = it["sector"]
+        ma_stop = pos.get("stop_ma")
+        if cfg.get("stop_ma") and it.get("stop_loss"):
+            ma_stop = pos["stop_ma"] = it["stop_loss"]
         reason = None
         hard = False
         if pos.get("tp") and px >= pos["tp"]:
@@ -1644,12 +1689,14 @@ def _probe_account(pool, acct, cfg, quotes, date, hms, ctx=None, live_gate=None)
         elif pos.get("stop_atr") and px <= pos["stop_atr"]:
             reason = "破ATR/保本止损 %.2f" % pos["stop_atr"]
             hard = True
+        elif ma_stop and px < ma_stop and gain <= -3:
+            reason = "破MA20且亏损达3%止损"
+            hard = True
         elif pos.get("peak") and pos.get("trail") and pos["peak"] > pos["cost"] * 1.08 \
                 and px / pos["peak"] - 1 <= -pos["trail"]:
             reason = "移动止盈（峰值%+.1f%%回落%.0f%%）" % ((pos["peak"] / pos["cost"] - 1) * 100,
                                                       pos["trail"] * 100)
-        if reason:
-            it = ctx.get(pos["code"]) or {}
+        if reason and ex.sellable(pos, date) and ex.can_fill(pos["code"], q, date, hms, "sell"):
             sells.append({
                 "id": "%s|%s|%s|sell" % (pool, acct["key"], pos["code"]),
                 "action": "sell", "code": pos["code"], "name": pos["name"],
@@ -1659,19 +1706,24 @@ def _probe_account(pool, acct, cfg, quotes, date, hms, ctx=None, live_gate=None)
                 "sector": it.get("sector"), "trend": it.get("trend_status"),
                 "score": it.get("score") or pos.get("score"),
             })
+    if live_gate and gate_pos_of(live_gate) <= 0:
+        return sells, buys, notes
     for pl in acct.get("plan", []):
-        if pl.get("status", "wait") != "wait":
+        if pl.get("status", "wait") != "wait" or pl["code"] in held:
+            continue
+        expected = date if pl.get("same_session") else prior
+        if not expected or pl.get("asof") != expected:
+            if expected and (pl.get("asof") or "") < expected:
+                pl["status"] = "expired"
             continue
         if gate_pos_of(pl.get("gate") or "open") <= 0:
             continue
         if len(acct["positions"]) >= cfg["max_pos"]:
             continue
         q = quotes.get(pl["code"])
-        if not q:
+        if not ex.can_fill(pl["code"], q, date, hms, "buy"):
             continue
-        px = q.get("price")
-        if not px:
-            continue
+        px = q["price"]
         _close = pl.get("close") or 0
         # v3.12：追高上限从 昨收+3% 放宽到 +8%，否则突破买点（现价上方）永远进不来；
         # 回踩线 buy_below 本就 ≤ 昨收，不受影响。
@@ -1686,7 +1738,8 @@ def _probe_account(pool, acct, cfg, quotes, date, hms, ctx=None, live_gate=None)
         _band = pl.get("breakout_band") or breakout_band_of(pl.get("gate") or "open")
         if live_gate:
             _band = min(_band, breakout_band_of(live_gate))
-        trig_break = bool(_above) and px >= _above and px <= _above * (1 + _band)
+        trig_break = (bool(_above) and (not live_gate or live_gate in BREAKOUT_GATES)
+                      and _above <= px <= _above * (1 + _band))
         if px <= trigger or trig_break:
             it = ctx.get(pl["code"]) or {}
             _entry = "突破" if (trig_break and not px <= trigger) else "回踩"
@@ -1713,9 +1766,15 @@ def _apply_account(pool, acct, cfg, quotes, date, hms, sells, buys, decisions):
     """第二遍：按 LLM 决策落账。返回 (成交数, 日志, 被否决策数)。"""
     filled, notes, veto_n = 0, [], 0
     # ---- 卖出 ----
-    sell_codes = []
+    sell_codes = set()
     for s in sells:
         pos = s["pos"]
+        if pos not in acct["positions"] or not ex.can_fill(
+                pos["code"], quotes.get(pos["code"]), date, hms, "sell"):
+            continue
+        shares = ex.sell_quantity(pos, date, pos["shares"])
+        if shares <= 0:
+            continue
         d = decisions.get(s["id"]) or {}
         if d.get("verdict") == "avoid" and not s["hard"]:
             # 软止盈被 LLM 否决 → 继续持有（改由移动止盈/止损兜底）
@@ -1729,10 +1788,9 @@ def _apply_account(pool, acct, cfg, quotes, date, hms, sells, buys, decisions):
                 acct["label"], s["name"], d.get("note") or ""))
             continue
         px = s["px"]
-        shares = pos["shares"]
         proceeds = shares * px
         fee = proceeds * (0.0003 + 0.0005)
-        pnl = proceeds - shares * pos["cost"]
+        pnl = proceeds - fee - shares * pos["cost"] * 1.0003
         acct["cash"] += proceeds - fee
         acct["trades"].append({
             "action": "sell", "date": date, "time": hms, "code": pos["code"],
@@ -1744,16 +1802,20 @@ def _apply_account(pool, acct, cfg, quotes, date, hms, sells, buys, decisions):
             "llm": {"verdict": d.get("verdict"), "note": d.get("note"),
                     "src": d.get("src")},
         })
-        sell_codes.append(pos["code"])
+        pos["shares"] -= shares
+        sell_codes.add(pos["code"])
         filled += 1
         notes.append("[%s] 卖出 %s @%.2f（%+.2f%%）%s%s" % (
             acct["label"], pos["name"], px, s["chg"], s["why"],
             "｜LLM:%s" % (d.get("note") or "") if d.get("note") else ""))
-    acct["positions"] = [p for p in acct["positions"] if p["code"] not in sell_codes]
+    acct["positions"] = [p for p in acct["positions"] if p["shares"] > 0]
+    risk = account_regime(acct, date) if ACCT_REGIME_ON else {"pos": 1.0}
     # ---- 买入 ----
     for b in buys:
         pl = b["pl"]
-        if pl.get("status", "wait") != "wait":
+        if (pl.get("status", "wait") != "wait" or risk["pos"] <= 0
+                or b["code"] in sell_codes or any(p["code"] == b["code"] for p in acct["positions"])
+                or not ex.can_fill(b["code"], quotes.get(b["code"]), date, hms, "buy")):
             continue
         d = decisions.get(b["id"]) or {}
         if d.get("verdict") == "avoid":
@@ -1773,8 +1835,19 @@ def _apply_account(pool, acct, cfg, quotes, date, hms, sells, buys, decisions):
             pl["status"] = "skip_full"
             continue
         px = b["px"]
-        budget = min(pl["budget"], acct["cash"] * 0.98)
-        shares = int(budget / px / 100) * 100
+        eq = acct["cash"] + sum(
+            p["shares"] * (p.get("last") or p.get("last_close") or p["cost"])
+            for p in acct["positions"])
+        reserve = max(0, eq) * cfg.get("cash_reserve", 0)
+        planned = b.get("budget", pl["budget"]) * min(1.0, risk["pos"] / (pl.get("account_pos") or 1.0))
+        sector = pl.get("sector") or b.get("sector")
+        sector_room = eq
+        if sector:
+            invested = sum(p["shares"] * (p.get("last") or p["cost"])
+                           for p in acct["positions"] if p.get("sector") == sector)
+            sector_room = max(0, eq * SECTOR_CAP - invested)
+        budget = min(planned, acct["cash"] - reserve, sector_room)
+        shares = ex.buy_quantity(b["code"], px, budget, 0.0003)
         if shares <= 0:
             continue
         cost = shares * px
@@ -1782,7 +1855,7 @@ def _apply_account(pool, acct, cfg, quotes, date, hms, sells, buys, decisions):
         acct["cash"] -= cost + fee
         acct["positions"].append({
             "code": pl["code"], "name": pl["name"], "shares": shares,
-            "cost": round(px, 3), "buy_date": date, "buy_time": hms,
+            "cost": round(px, 3), "buy_date": date, "buy_time": hms, "sector": sector,
             "stop_atr": pl.get("stop_atr"), "stop_ma": pl.get("stop_ma"),
             "tp": pl.get("tp"), "trail": pl.get("trail"), "be_at": pl.get("be_at"),
             "be_on": False, "peak": px, "prev_close": quotes.get(pl["code"], {}).get("prevClose"),
@@ -1813,9 +1886,9 @@ def _apply_account(pool, acct, cfg, quotes, date, hms, sells, buys, decisions):
     return filled, notes, veto_n
 
 
-def _scan_account(pool, acct, cfg, quotes, date, hms, decisions=None):
+def _scan_account(pool, acct, cfg, quotes, date, hms, decisions=None, *, prior=None):
     """兼容封装：单账户一轮巡检（无 LLM 决策时等价于全放行）。"""
-    sells, buys, pnotes = _probe_account(pool, acct, cfg, quotes, date, hms)
+    sells, buys, pnotes = _probe_account(pool, acct, cfg, quotes, date, hms, prior=prior)
     n, notes, _v = _apply_account(pool, acct, cfg, quotes, date, hms, sells, buys, decisions or {})
     return n, pnotes + notes
 
@@ -1852,7 +1925,7 @@ def finalize_pool(state, pool, date):
         a = acc_b[key]
         for pos in a["positions"]:
             it = items.get(pos["code"])
-            if it:
+            if it and it.get("date") == date:
                 pos["last_close"] = it.get("close")
                 pos["last"] = it.get("close")
                 # 收盘后当日涨跌基准 = 上一交易日收盘（review item: close 与 change_pct 反推）
@@ -1881,7 +1954,7 @@ def finalize_pool(state, pool, date):
     mx = pool_b["mix"]
     for pos in mx["positions"]:
         it = items.get(pos["code"])
-        if it:
+        if it and it.get("date") == date:
             pos["last_close"] = it.get("close")
             pos["last"] = it.get("close")
             c0, cpct = it.get("close"), it.get("change_pct")
@@ -1955,7 +2028,7 @@ def main():
     ap.add_argument("--plan-date", default=None, help="历史日计划重建已停用（原仅 6 股池）")
     ap.add_argument("--no-llm", action="store_true", help="跳过LLM个股评审(快速重建用)")
     ap.add_argument("--force", action="store_true",
-                    help="--intraday 在非交易时段也执行（默认拒绝，避免拿收盘价当盘中成交）")
+                    help="兼容旧命令，成交仍受交易时段限制")
     ap.add_argument("--date", default=None)
     args = ap.parse_args()
 
@@ -1981,7 +2054,7 @@ def main():
     if args.init or not load_state():
         state = new_state()
         save(state)
-        print("全池初始化：激进/稳健/严守纪律 各 5 万 + 合并·共识，各自独立交易。")
+        print("全池初始化：激进/稳健/严守纪律 各 2 万 + 合并·共识，各自独立交易。")
         print("先 --plan 建计划。")
         return
     state = load_state()
@@ -1995,7 +2068,11 @@ def main():
         if not review:
             print("无 review_data")
             return
-        date = (review.get("generatedAt") or "")[:10]
+        today = now_ts()[:10]
+        review, date = reviewed_items(review, today, ex.previous_session(today))
+        if not date:
+            print("复盘行情过期，跳过计划")
+            return
         for pool in target_pools:
             res = make_plan(state, review, date, pool, skip_llm=bool(args.no_llm))
             print("计划更新 %s [%s]：%s" % (date, POOL_LABEL[pool],
@@ -2032,13 +2109,17 @@ def main():
         if len(items) < 300:
             print("盘中 review 非全量(成分版, items=%d)，跳过盘中重建" % len(items))
             return
-        date = (review.get("generatedAt") or "")[:10]
+        today = now_ts()[:10]
+        review, date = reviewed_items(review, today, None, intraday=True)
+        if not date or not ex.in_session():
+            print("盘中复盘行情过期或已休市，跳过计划")
+            return
         changed = 0
         for pool in target_pools:
             before = {k: {p["code"] for p in accts(state, pool)[k].get("plan", [])}
                       for k in REAL_ACCOUNTS}
             before_mix = {p["code"] for p in books(state, pool)["mix"].get("plan", [])}
-            res = make_plan(state, review, date, pool, skip_llm=True, log=False)
+            res = make_plan(state, review, date, pool, skip_llm=True, log=False, same_session=True)
             after = {k: {p["code"] for p in accts(state, pool)[k].get("plan", [])}
                      for k in REAL_ACCOUNTS}
             for k in REAL_ACCOUNTS:
@@ -2065,13 +2146,9 @@ def main():
         return
 
     if args.intraday:
-        now = time.localtime()
-        date = time.strftime("%Y-%m-%d", now)
-        hms = time.strftime("%H:%M:%S", now)
-        hhmm = now.tm_hour * 100 + now.tm_min
-        in_session = now.tm_wday < 5 and ((930 <= hhmm <= 1130) or (1300 <= hhmm <= 1500))
-        if not in_session and not args.force:
-            print("非交易时段(%s %s)，跳过盘中巡检（需强制执行加 --force）" % (date, hms))
+        date, hms = now_ts().split()
+        if not ex.session_at(date, hms):
+            print("非交易时段(%s %s)，跳过成交巡检" % (date, hms))
             return
         n, notes = intraday_scan(state, date, hms)
         save(state)
@@ -2081,72 +2158,54 @@ def main():
         return
 
     if args.replay:
-        # 简化：对每账户用日K低点回放（仅目标池；默认全池）
         from src import data_provider as dp
+
+        date = args.replay
         pool = args.pool or "all"
-        tot = 0
-        for k, a, cfg in all_books(state, pool):
-            for pl in a.get("plan", []):
-                if pl.get("status", "wait") != "wait" or pl.get("gate") == "block":
+        prior = ex.previous_session(date)
+        total = 0
+        for _, account, cfg in all_books(state, pool):
+            if any((t.get("date") or "") > date for t in account["trades"]):
+                continue
+            for plan in account["plan"]:
+                if plan.get("status") != "wait" or not prior or plan.get("asof") != prior:
                     continue
-                # 1) 优先用 1 分钟K精确定位触发时刻（真实时分秒 + 当时涨跌）
-                m1 = dp.fetch_minute_kline(pl["code"], scale=1, datalen=480, use_cache=True)
-                trig = None  # (time_str, price, chg)
-                pc = None
-                if m1 and m1.get("dates"):
-                    prev_closes = [c for d, c in zip(m1["dates"], m1["closes"]) if not d.startswith(args.replay)]
-                    pc = prev_closes[-1] if prev_closes else None
-                    for d, c in zip(m1["dates"], m1["closes"]):
-                        if d.startswith(args.replay) and c <= pl["buy_below"]:
-                            trig = (d[11:16], c, (c / pc - 1) * 100 if pc else None)
-                            break
-                px = None; low = None
-                if trig:
-                    px = trig[1]; low = trig[1]
-                else:
-                    # 2) 无分钟数据回退日K low
-                    kd = dp.fetch_daily_kline(pl["code"], count=30)
-                    if not kd or args.replay not in kd["dates"]:
-                        continue
-                    i = kd["dates"].index(args.replay)
-                    low = kd["lows"][i]
-                    if low > pl["buy_below"]:
-                        continue
-                    px = pl["buy_below"]
-                budget = min(pl["budget"], a["cash"] * 0.98)
-                shares = int(budget / px / 100) * 100
-                if shares <= 0:
+                code = plan["code"]
+                daily = dp.fetch_daily_kline(code, count=30) or {}
+                if date not in daily.get("dates", []):
                     continue
-                cost = shares * px
-                a["cash"] -= cost + cost * 0.0003
-                time_str = trig[0] + ":00" if trig else "盘中(回放近似)"
-                a["positions"].append({
-                    "code": pl["code"], "name": pl["name"], "shares": shares,
-                    "cost": round(px, 3), "buy_date": args.replay, "buy_time": time_str,
-                    "stop_atr": pl.get("stop_atr"), "tp": pl.get("tp"),
-                    "trail": pl.get("trail"), "be_at": pl.get("be_at"),
-                    "be_on": False, "peak": px, "score": pl.get("score"),
-                    "signal": pl.get("signal"),
-                })
-                a["trades"].append({
-                    "action": "buy", "date": args.replay, "time": time_str,
-                    "code": pl["code"], "name": pl["name"], "price": round(px, 3),
-                    "shares": shares,
-                    "chg_at_fill": round(trig[2], 2) if trig and trig[2] is not None else None,
-                    "reason": "回放触发(1分K首触@%s 价%.2f)：%s" % (trig[0], px, pl["reason"]) if trig
-                              else "回放触发(日K低%.2f≤%.2f)：%s" % (low, pl["buy_below"], pl["reason"]),
-                    "strategy": k, "pool": pool,
-                })
-                pl["status"] = "filled"
-                tot += 1
-                print("  [%s] 回放买入 %s @%.2f %s" % (cfg["label"], pl["name"], px, time_str))
+                i = daily["dates"].index(date)
+                if not i or not daily["volumes"][i]:
+                    continue
+                minute = dp.fetch_minute_kline(code, scale=1, datalen=480, use_cache=True) or {}
+                observations = [(d[11:16] + ":00", px) for d, px in
+                                zip(minute.get("dates", []), minute.get("closes", []))
+                                if d[:10] == date]
+                if not observations:
+                    observations = [("09:30:00", daily["opens"][i]), ("15:00:00", daily["closes"][i])]
+                for tm, px in observations:
+                    q = {"price": px, "prevClose": daily["closes"][i - 1], "volume": daily["volumes"][i],
+                         "name": plan["name"], "quote_time": f"{date} {tm}"}
+                    if (px > plan["buy_below"] or (plan.get("close") and
+                            px > plan["close"] * (1 + BREAKOUT_MAX_CHG))
+                            or not ex.can_fill(code, q, date, tm, "buy")):
+                        continue
+                    change = (px / q["prevClose"] - 1) * 100
+                    buy = {"id": code, "code": code, "name": plan["name"], "px": px,
+                           "chg": change, "pl": plan, "entry_type": "回踩(回放)"}
+                    filled, _, _ = _apply_account(pool, account, cfg, {code: q}, date, tm, [], [buy], {})
+                    total += filled
+                    break
         save(state)
-        print("回放完成 %s [%s]：%d 笔" % (args.replay, POOL_LABEL[pool], tot))
+        print("回放完成 %s [%s]：%d 笔" % (date, POOL_LABEL[pool], total))
         return
 
     if args.review or args.finalize:
-        now = time.localtime()
-        date = args.date or time.strftime("%Y-%m-%d", now)
+        date = args.date or now_ts()[:10]
+        review = load_json("review_data.json") or {}
+        if not any(it.get("date") == date for it in review.get("items") or []):
+            print("没有当日复盘行情，跳过收盘结算", date)
+            return
         regims = []
         for pool in target_pools:
             regims.append((pool, finalize_pool(state, pool, date)))

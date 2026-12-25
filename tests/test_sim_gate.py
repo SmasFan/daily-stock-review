@@ -201,19 +201,20 @@ class TestProbeBreakout(unittest.TestCase):
         base = {"code": "600584", "name": "长电科技", "status": "wait",
                 "close": 100.0, "buy_below": 99.0, "buy_above": 100.5,
                 "breakout_band": 0.015, "gate": "caution",
-                "budget": 10000.0, "stop_atr": 95.0, "tp": 120.0}
+                "budget": 10000.0, "stop_atr": 95.0, "tp": 120.0, "asof": "2026-09-17"}
         base.update(kw)
         return base
 
     def _quote(self, price, prev=98.0):
-        return {"price": price, "prevClose": prev, "high": price, "low": price}
+        return {"price": price, "prevClose": prev, "high": price, "low": price,
+                "quote_time": "2026-09-18 10:00:00", "volume": 1000}
 
     def _run(self, plan, price, prev=98.0, live_gate=None):
         acct = self._acct(plan)
         quotes = {"600584": self._quote(price, prev)}
         _sells, buys, _notes = S._probe_account(
             "all", acct, self._cfg(), quotes, "2026-09-18", "10:00:00", {},
-            live_gate=live_gate)
+            live_gate=live_gate, prior="2026-09-17")
         return buys
 
     def test_breakout_triggers_above_line(self):
