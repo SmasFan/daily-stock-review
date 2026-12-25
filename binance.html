@@ -56,6 +56,7 @@
 </style>
 <link rel="stylesheet" href="assets/css/smasfx.css?v=2">
 <script src="assets/js/smasfx-nav.js?v=3"></script>
+<script src="assets/js/pos-detail.js"></script>
 </head>
 <body data-dsr-title="币安 Bot" data-dsr-sub="多策略竞技场 × 全天候双向盘 · 策略与页面已合并" data-dsr-active="binance">
 <div class="bwrap">
@@ -113,12 +114,12 @@
           <li>当前页面默认 <b>PAPER 模拟</b>：主网公开行情 + 本地虚拟账本，不调用任何真实下单接口</li>
         </ul>
 
-        <h3>二、全天候双向盘（影子模拟 · 主网公开行情 · 虚拟记账）</h3>
-        <p>100U 虚拟资金、5x、最多 12 个持仓，总名义 = 净值 × 5 × 0.5 等权分配；30 个合约（13 美股 + 2 中国大陆 + 15 港股/中概），7×24 连续巡检。</p>
+        <h3>二、全天候双向盘（实盘执行 + 同步模拟对照）</h3>
+        <p>真实账户按 5x、risk 1.0、最多 12 个持仓等权分配；65 个合约（48 美股 + 2 中国大陆 + 15 港股/中概），7×24 连续巡检。每轮另记一份同信号、同价格的模拟账本，用于隔离手续费、滑点和执行差异。</p>
         <ul>
-          <li>信号：1h 12 根动量 &gt;+3% 做多、&lt;-3% 做空；动量回落 ±1% 内或方向反转平仓（2026-12-22 起，原 ±1.5%/±0.4% 手续费吃光收益）</li>
+          <li>信号：美股 1h 12 根动量 &gt;+8% 做多、&lt;-8% 做空；港股/中概 &gt;+5% 做多、&lt;-5% 做空；空仓时优先选美股；动量回落 ±1% 内或方向反转平仓；UTC 0/1 点不开新仓</li>
           <li>风控：固定止损 8%、固定止盈 12%、峰值回吐 50%（峰值浮盈达到 7.2% 后回吐一半止盈）；双边手续费 0.04%</li>
-          <li>2026-12-22 起已接实盘（真实资金、主网 USD-M），执行细节与实盘持仓见下方第四节；历史纸面账本保留在 <code>state_perp.json</code></li>
+          <li>2026-12-22 起已接实盘（真实资金、主网 USD-M），从实盘启用时的权益与接管仓开始同步模拟；旧 100U 纸面账本保留在 <code>state_perp.json</code>，不再参与对照</li>
         </ul>
 
         <h3>三、RSI2反转（日线 RSI(2) 均值回归 · 独立账本）</h3>
@@ -136,7 +137,7 @@
           <div class="bpanel-body">
             <div class="bgrid" id="live-kpi"></div>
             <table class="btable" style="margin-top:4px"><thead><tr>
-              <th>标的</th><th>方向</th><th class="r">入场</th><th class="r">现价</th><th class="r">名义</th>
+              <th>标的</th><th>方向</th><th class="r">成本价</th><th class="r">现价</th><th class="r">名义</th>
               <th class="r">保证金</th><th class="r">浮盈亏</th><th class="r">止损</th><th>开仓</th>
             </tr></thead><tbody id="live-pos"><tr><td colspan="9" class="u-mut">加载中…</td></tr></tbody></table>
           </div>
@@ -144,7 +145,7 @@
         <table class="btable">
           <thead><tr><th>项目</th><th>实盘口径</th><th>说明</th></tr></thead>
           <tbody>
-            <tr><td>资金与杠杆</td><td>账户全部权益 · 5x</td><td>单笔名义 = 权益 × 5 × 0.5 / 12 ≈ 9U，满仓 12 仓约 108U 名义 / 22U 保证金</td></tr>
+            <tr><td>资金与杠杆</td><td>账户全部权益 · 5x · 满仓</td><td>单笔名义 = 权益 × 5 / 12，满仓 12 仓名义约 5×权益、保证金约等于全部权益</td></tr>
             <tr><td>开平仓</td><td>市价单</td><td>单向持仓，不带 positionSide；平仓用 reduceOnly</td></tr>
             <tr><td>止损</td><td>服务器端 STOP_MARKET −8%</td><td>开仓后立刻挂 reduceOnly 条件单，引擎挂了也止损；本地每 15 分钟再兜底判一次</td></tr>
             <tr><td>止盈</td><td>+12% / 峰值回吐 50%</td><td>峰值浮盈 ≥7.2% 后回吐一半即离场（本地判定，非服务器单）</td></tr>
@@ -153,7 +154,7 @@
             <tr><td>前置闸门</td><td>启动只读自检</td><td>单向持仓、非多资产、key 无提现、单笔名义 ≥5U、可用保证金够；不通过拒绝启动</td></tr>
           </tbody>
         </table>
-        <p class="u-mut" style="margin-top:8px">实盘与纸面共用同一套信号：1h 12 根动量 ±3% 开仓、±1% 离场。唯一差别是执行与真实手续费（双边 0.04%），所以实盘收益不会与纸面完全一致。</p>
+        <p class="u-mut" style="margin-top:8px">实盘与纸面共用同一套信号：美股 1h 12 根动量 ±8%、港股/中概 ±5% 开仓、美股优先、±1% 离场、UTC 0/1 点不开新仓。唯一差别是执行与真实手续费（双边 0.04%），所以实盘收益不会与纸面完全一致。</p>
 
         <h3>五、原美股模拟盘（已下线，不再单独运行）</h3>
         <p>原 100 美元美股碎股模拟盘已停止作为独立账户/独立页面运行，其策略说明归档如下：SPY &gt; SMA50 才开新仓；收盘突破前 45 日最高收盘 + 收盘 &gt; SMA50 + RSI14 &lt; 78 入场；单笔风险 = 权益 3%；单票上限 40%；最多 6 只；初始止损 = 入场 − 1.75×ATR14；浮盈达 2R 后启用 峰值 − 2.5×ATR 移动止损。美股方向的模拟交易现在统一在币安 TradFi 永续纸面账户中进行。</p>
@@ -214,13 +215,13 @@
       + '</tbody></table>';
     html += '</div></div>';
 
-    html += '<div class="bpanel"><div class="bpanel-head">当前持仓 <span class="n">' + ps.length + ' 笔 · 虚拟账本' + (d.paper ? '' : '') + '</span></div><div class="bpanel-body"><table class="btable"><thead><tr><th>策略</th><th>标的</th><th>方向</th><th class="r">入场</th><th class="r">现价</th><th class="r">浮盈亏</th><th class="r">名义</th><th class="r">止损</th><th class="r">持有</th></tr></thead><tbody>';
+    html += '<div class="bpanel"><div class="bpanel-head">当前持仓 <span class="n">' + ps.length + ' 笔 · 虚拟账本' + (d.paper ? '' : '') + '</span></div><div class="bpanel-body"><table class="btable"><thead><tr><th>策略</th><th>标的</th><th>方向</th><th class="r">成本价</th><th class="r">现价</th><th class="r">浮盈亏</th><th class="r">名义</th><th class="r">止损</th><th class="r">持有</th></tr></thead><tbody>';
     if (!ps.length) html += '<tr><td colspan="9" class="u-mut">当前空仓</td></tr>';
     else html += ps.map(p => {
       const side = p.side === 'short' ? '空' : '多';
       const pnl = p.pnl != null ? p.pnl : null;
       const pnlPct = p.pnlPct != null ? p.pnlPct : null;
-      return '<tr><td><b>' + esc(p.strategy || '') + '</b></td>'
+      return '<tr style="cursor:pointer" ' + pdAttr(p) + '><td><b>' + esc(p.strategy || '') + '</b></td>'
         + '<td>' + esc(p.symbol || '') + (p.cn ? ' <span class="u-mut">' + esc(p.cn) + '</span>' : '') + '</td>'
         + '<td><span class="bdg ' + (p.side === 'short' ? 'short' : 'long') + '">' + side + '</span></td>'
         + '<td class="r">' + num(p.entry, 4) + '</td>'
@@ -234,8 +235,8 @@
 
     const sp = d.shadowPositions || [];
     if (sp.length) {
-      html += '<div class="bpanel"><div class="bpanel-head">影子持仓 <span class="n">' + sp.length + ' 笔 · 只记账不下单</span></div><div class="bpanel-body"><table class="btable"><thead><tr><th>策略</th><th>标的</th><th>方向</th><th class="r">入场</th><th class="r">名义</th></tr></thead><tbody>';
-      html += sp.map(p => '<tr><td><b>' + esc(p.strategy || '') + '</b></td><td>' + esc(p.symbol || '') + '</td><td>' + (p.side === 'short' ? '空' : '多') + '</td><td class="r">' + num(p.entry, 4) + '</td><td class="r">' + num(p.notional, 1) + 'U</td></tr>').join('');
+      html += '<div class="bpanel"><div class="bpanel-head">影子持仓 <span class="n">' + sp.length + ' 笔 · 只记账不下单</span></div><div class="bpanel-body"><table class="btable"><thead><tr><th>策略</th><th>标的</th><th>方向</th><th class="r">成本价</th><th class="r">名义</th></tr></thead><tbody>';
+      html += sp.map(p => '<tr style="cursor:pointer" ' + pdAttr(p) + '><td><b>' + esc(p.strategy || '') + '</b></td><td>' + esc(p.symbol || '') + '</td><td>' + (p.side === 'short' ? '空' : '多') + '</td><td class="r">' + num(p.entry, 4) + '</td><td class="r">' + num(p.notional, 1) + 'U</td></tr>').join('');
       html += '</tbody></table></div></div>';
     }
 
@@ -263,9 +264,12 @@
       ['胜率 · 盈亏比', (s.win_rate == null ? '--' : num(s.win_rate, 1) + '%') + ' · ' + (s.pf == null ? '--' : num(s.pf, 2)),
        (s.wins || 0) + ' 胜 / ' + (s.trades || 0) + ' 笔 · 手续费 ' + num(s.fees || 0, 2) + 'U'],
     ];
+    if (d.shadow) cards.push(['实盘 − 模拟', '<span class="' + cls(d.shadow.return_gap_pp) + '">' + num(d.shadow.return_gap_pp) + 'pp</span>',
+      '模拟 ' + num(d.shadow.equity, 2) + 'U · 权益差 ' + usd(d.shadow.equity_gap)]);
+    if (d.risk_alerts?.length) cards.unshift(['暂停开仓', '风控生效', esc(d.risk_alerts.join('；'))]);
     $('#live-kpi').innerHTML = cards.map(c =>
       '<div class="bcard"><div class="l">' + c[0] + '</div><div class="v">' + c[1] + '</div><div class="s">' + c[2] + '</div></div>').join('');
-    $('#live-pos').innerHTML = ps.length ? ps.map(p => '<tr>'
+    $('#live-pos').innerHTML = ps.length ? ps.map(p => '<tr style="cursor:pointer" ' + pdAttr(p) + '>'
       + '<td>' + esc(p.cn || p.sym) + ' <span class="u-mut">' + esc(p.sym) + '</span></td>'
       + '<td><span class="bdg ' + (p.side === 'short' ? 'short' : 'long') + '">' + (p.side === 'short' ? '空' : '多') + '</span></td>'
       + '<td class="r">' + num(p.entry, 4) + '</td>'
@@ -352,9 +356,9 @@
 
     h += '<div class="bpanel"><div class="bpanel-head">候选 C · RSI2 反转观察 <span class="n">独立 PAPER · 不占主账户 · 日线 RSI(2)+SMA200 方向过滤</span></div><div class="bpanel-body"><div class="bempty" style="padding:10px 0;text-align:left">' + esc(d.strategy || 'RSI2 策略') + ' · 冷却 ' + (p.cooldown_bars || 2) + ' 天 · 双边手续费 ' + num((p.fee || 0) * 100, 2) + '% · 仅观察不下单</div></div></div>';
 
-    h += '<div class="bpanel"><div class="bpanel-head">虚拟持仓 <span class="n">' + ps.length + ' 笔</span></div><div class="bpanel-body"><table class="btable"><thead><tr><th>标的</th><th>方向</th><th class="r">入场</th><th class="r">现价</th><th class="r">浮盈亏</th><th class="r">名义</th><th class="r">止损</th><th class="r">RSI2</th><th class="r">持有</th></tr></thead><tbody>';
+    h += '<div class="bpanel"><div class="bpanel-head">虚拟持仓 <span class="n">' + ps.length + ' 笔</span></div><div class="bpanel-body"><table class="btable"><thead><tr><th>标的</th><th>方向</th><th class="r">成本价</th><th class="r">现价</th><th class="r">浮盈亏</th><th class="r">名义</th><th class="r">止损</th><th class="r">RSI2</th><th class="r">持有</th></tr></thead><tbody>';
     if (!ps.length) h += '<tr><td colspan="9" class="u-mut">当前空仓</td></tr>';
-    else h += ps.map(x => '<tr><td>' + esc(x.symbol || '') + (x.cn ? ' <span class="u-mut">' + esc(x.cn) + '</span>' : '') + '</td><td><span class="bdg ' + (x.side === 'short' ? 'short' : 'long') + '">' + (x.side === 'short' ? '空' : '多') + '</span></td><td class="r">' + num(x.entry, 4) + '</td><td class="r">' + num(x.price, 4) + '</td><td class="r ' + cls(x.pnl) + '">' + usd(x.pnl) + ' (' + pct(x.pnlPct) + ')</td><td class="r">' + num(x.notional, 1) + 'U</td><td class="r">' + num(x.sl, 4) + '</td><td class="r">' + (x.rsi == null ? '--' : num(x.rsi, 1)) + '</td><td class="r">' + num(x.holdHours, 1) + 'h</td></tr>').join('');
+    else h += ps.map(x => '<tr style="cursor:pointer" ' + pdAttr(x) + '><td>' + esc(x.symbol || '') + (x.cn ? ' <span class="u-mut">' + esc(x.cn) + '</span>' : '') + '</td><td><span class="bdg ' + (x.side === 'short' ? 'short' : 'long') + '">' + (x.side === 'short' ? '空' : '多') + '</span></td><td class="r">' + num(x.entry, 4) + '</td><td class="r">' + num(x.price, 4) + '</td><td class="r ' + cls(x.pnl) + '">' + usd(x.pnl) + ' (' + pct(x.pnlPct) + ')</td><td class="r">' + num(x.notional, 1) + 'U</td><td class="r">' + num(x.sl, 4) + '</td><td class="r">' + (x.rsi == null ? '--' : num(x.rsi, 1)) + '</td><td class="r">' + num(x.holdHours, 1) + 'h</td></tr>').join('');
     h += '</tbody></table></div></div>';
 
     h += '<div class="bpanel"><div class="bpanel-head">当前候选信号 <span class="n">' + cands.length + ' 个</span></div><div class="bpanel-body"><table class="btable"><thead><tr><th>标的</th><th>方向</th><th class="r">当日开盘价</th><th class="r">前收</th><th class="r">RSI2</th><th class="r">SMA200</th><th class="r">评分</th></tr></thead><tbody>';
@@ -386,9 +390,9 @@
 
     h += '<div class="bpanel"><div class="bpanel-head">15m 短线观察 <span class="n">独立 PAPER · 不占主账户 · MACD+KDJ+AI 代理过滤</span></div><div class="bpanel-body"><div class="bempty" style="padding:10px 0;text-align:left">' + esc(d.strategy || '15m短线策略') + ' · 冷却 ' + (p.cooldown_h || 24) + 'h · 双边手续费 ' + num((p.fee || 0) * 100, 2) + '% · 仅观察不下单</div></div></div>';
 
-    h += '<div class="bpanel"><div class="bpanel-head">虚拟持仓 <span class="n">' + ps.length + ' 笔</span></div><div class="bpanel-body"><table class="btable"><thead><tr><th>标的</th><th>方向</th><th class="r">入场</th><th class="r">现价</th><th class="r">浮盈亏</th><th class="r">名义</th><th class="r">止损</th><th class="r">止盈</th><th class="r">AI</th><th class="r">持有</th></tr></thead><tbody>';
+    h += '<div class="bpanel"><div class="bpanel-head">虚拟持仓 <span class="n">' + ps.length + ' 笔</span></div><div class="bpanel-body"><table class="btable"><thead><tr><th>标的</th><th>方向</th><th class="r">成本价</th><th class="r">现价</th><th class="r">浮盈亏</th><th class="r">名义</th><th class="r">止损</th><th class="r">止盈</th><th class="r">AI</th><th class="r">持有</th></tr></thead><tbody>';
     if (!ps.length) h += '<tr><td colspan="10" class="u-mut">当前空仓</td></tr>';
-    else h += ps.map(x => '<tr><td>' + esc(x.symbol || '') + (x.cn ? ' <span class="u-mut">' + esc(x.cn) + '</span>' : '') + '</td><td><span class="bdg ' + (x.side === 'short' ? 'short' : 'long') + '">' + (x.side === 'short' ? '空' : '多') + '</span></td><td class="r">' + num(x.entry, 4) + '</td><td class="r">' + num(x.price, 4) + '</td><td class="r ' + cls(x.pnl) + '">' + usd(x.pnl) + ' (' + pct(x.pnlPct) + ')</td><td class="r">' + num(x.notional, 1) + 'U</td><td class="r">' + num(x.sl, 4) + '</td><td class="r">' + num(x.tp, 4) + '</td><td class="r">' + (x.ai == null ? '--' : num(x.ai * 100, 0) + '%') + '</td><td class="r">' + num(x.holdHours, 1) + 'h</td></tr>').join('');
+    else h += ps.map(x => '<tr style="cursor:pointer" ' + pdAttr(x) + '><td>' + esc(x.symbol || '') + (x.cn ? ' <span class="u-mut">' + esc(x.cn) + '</span>' : '') + '</td><td><span class="bdg ' + (x.side === 'short' ? 'short' : 'long') + '">' + (x.side === 'short' ? '空' : '多') + '</span></td><td class="r">' + num(x.entry, 4) + '</td><td class="r">' + num(x.price, 4) + '</td><td class="r ' + cls(x.pnl) + '">' + usd(x.pnl) + ' (' + pct(x.pnlPct) + ')</td><td class="r">' + num(x.notional, 1) + 'U</td><td class="r">' + num(x.sl, 4) + '</td><td class="r">' + num(x.tp, 4) + '</td><td class="r">' + (x.ai == null ? '--' : num(x.ai * 100, 0) + '%') + '</td><td class="r">' + num(x.holdHours, 1) + 'h</td></tr>').join('');
     h += '</tbody></table></div></div>';
 
     h += '<div class="bpanel"><div class="bpanel-head">当前候选信号 <span class="n">' + cands.length + ' 个 · AI≥' + num((p.ai_th || 0) * 100, 0) + '%</span></div><div class="bpanel-body"><table class="btable"><thead><tr><th>标的</th><th>方向</th><th class="r">现价</th><th class="r">AI</th><th class="r">评分</th><th class="r">K</th><th class="r">D</th><th class="r">J</th></tr></thead><tbody>';
@@ -411,7 +415,7 @@
   loadShort();
   loadRsi2();
   loadLive();
-  setInterval(() => { if (!document.hidden) { loadArena(); loadShort(); loadRsi2(); loadLive(); } }, 30000);
+  setInterval(() => { if (!document.hidden) { loadArena(); loadShort(); loadRsi2(); loadLive(); } }, 15000);
 })();
 </script>
 </body>

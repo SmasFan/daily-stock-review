@@ -31,7 +31,8 @@ sys.path.insert(0, os.path.join(BASE_DIR, "src"))
 from src import analyzer as az
 from src import data_provider as dp
 
-CASH_START = 50000.0
+from sim_live import ACCOUNTS as LIVE_ACCOUNTS, CASH_START
+from historical_cache import load_cached_kline
 FEE = 0.0003
 STAMP = 0.0005
 
@@ -48,32 +49,9 @@ WINDOWS = {
     "2025以来": "2025-01-01", "2024以来": "2024-01-01",
 }
 
-ACCOUNTS = {
-    "aggressive": {
-        "label": "激进", "budget_frac": 0.25, "max_pos": 5, "cash_reserve": 0.05,
-        "buy_bias": 0.01, "stop_ma": False, "tp_pct": None,
-        "trail": 0.15, "be_at": None, "min_score": 66, "trail_on": 0.12,
-        "mkt_gate": False,
-    },
-    "balanced": {
-        "label": "稳健", "budget_frac": 0.20, "max_pos": 5, "cash_reserve": 0.10,
-        "buy_bias": 0.012, "stop_ma": True, "tp_pct": 0.25,
-        "trail": 0.15, "be_at": None, "min_score": 66, "trail_on": 0.12,
-        "mkt_gate": True,
-    },
-    "disciplined": {
-        "label": "严守纪律", "budget_frac": 0.16, "max_pos": 4, "cash_reserve": 0.16,
-        "buy_bias": 0.02, "stop_ma": True, "tp_pct": 0.18,
-        "trail": 0.18, "be_at": 0.08, "min_score": 74, "trail_on": 0.15,
-        "mkt_gate": True,
-    },
-}
 ORDER = ["aggressive", "balanced", "disciplined"]
-
-
-def new_acct(cfg):
-    return {"key": cfg["label"], "cash": CASH_START, "positions": {}, "plan": {},
-            "trades": [], "equity": [], "notes": []}
+ACCOUNTS = {key: {**LIVE_ACCOUNTS[key], "trail_on": 0.08}
+            for key in ORDER}
 
 
 def load_kline(code, n=900):
@@ -85,6 +63,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--windows", default=",".join(WINDOWS.keys()))
     ap.add_argument("--no-fetch", action="store_true")
+    ap.add_argument("--cache-dir", default=os.path.join(BASE_DIR, "data", "cache"))
+    ap.add_argument("--end", help="截止交易日")
+    ap.add_argument("--output-dir", help="输出目录。离线模式默认仅显示结果")
     ap.add_argument("--v4", action="store_true", help="加跑等权满仓·宏观过滤对照")
     args = ap.parse_args()
 
@@ -95,7 +76,9 @@ def main():
     # 载入 K 线（5只 + 上证）
     kl = {}
     for c in POOL:
-        kl[c] = load_kline(c)
+        kl[c] = load_cached_kline(c, args.cache_dir, args.end) if args.no_fetch else load_kline(c)
+        if not kl[c]:
+            ap.error(f"缺少 {c} 日线")
         print("%s %s %d根 %s→%s" % (c, POOL[c], len(kl[c]["dates"]),
                                     kl[c]["dates"][0], kl[c]["dates"][-1]))
     # 上证用指数专用缓存（取最新的 900 根；若末尾早于个股则拉新）
@@ -103,12 +86,14 @@ def main():
     cand = sorted(glob.glob(os.path.join("data", "cache", "kline_idx_sh000001_*.json")),
                   key=lambda f: os.path.getmtime(f))
     sh = None
-    for f in reversed(cand):
+    for f in reversed(cand) if not args.no_fetch else ():
         d = json.load(open(f))
         if (d.get("dates") or []) and d["dates"][-1] >= "2026-09-03":
             sh = d
             break
-    if sh is None:
+    if args.no_fetch:
+        sh = load_cached_kline("sh000001", args.cache_dir, args.end)
+    elif sh is None:
         try:
             sh = dp.fetch_index_kline("sh000001", count=900, use_cache=False)
         except Exception as e:
@@ -116,20 +101,29 @@ def main():
     if sh:
         print("上证 %d根 %s→%s" % (len(sh["dates"]), sh["dates"][0], sh["dates"][-1]))
     else:
-        print("! 无上证指数K线")
-        return
+        ap.error("缺少上证指数日线")
 
+    if args.end:
+        def truncated(k):
+            n = sum(d <= args.end for d in k["dates"])
+            return {key: values[:n] for key, values in k.items() if isinstance(values, list)}
+        kl = {c: truncated(k) for c, k in kl.items()}
+        sh = truncated(sh)
+
+    output_dir = args.output_dir or (None if args.no_fetch else os.path.join(BASE_DIR, "data"))
+    if output_dir:
+        os.makedirs(output_dir, exist_ok=True)
     for wk in wins:
         if args.v4:
-            run_v4(wk, WINDOWS[wk], kl, sh)
-        run_window(wk, WINDOWS[wk], kl, sh)
+            run_v4(wk, WINDOWS[wk], kl, sh, output_dir=output_dir)
+        run_window(wk, WINDOWS[wk], kl, sh, output_dir=output_dir)
         print()
 
 
 
 
 
-def run_v4(name, start, kl, sh):
+def run_v4(name, start, kl, sh, *, output_dir=None):
     """v4 宏观过滤等权满仓：大盘非防御期一次性 5只等权买入持有；
     个股破 ATR3 止损或 信号转 sell → 卖出该股等回踩/新信号再入。不砍涨单。"""
     dset = set(kl["600900"]["dates"])
@@ -264,15 +258,16 @@ def run_v4(name, start, kl, sh):
                              "trades":trades,"positions":[{"code":c,"name":POOL[c],
                              "shares":p["shares"],"cost":p["cost"],"buy_date":p["buy_date"]}
                              for c,p in pos.items()]}}}
-    fn = os.path.join(BASE_DIR,"data","sim_pool_%s.json"%name)
-    # 与三策略合并存(同文件覆盖会丢) → 分开存 v4
-    fn = os.path.join(BASE_DIR,"data","sim_v4_%s.json"%name)
-    with open(fn,"w",encoding="utf-8") as f: json.dump(out,f,ensure_ascii=False,indent=1)
-    print("    → 已存 %s"%fn)
+    if output_dir:
+        fn = os.path.join(output_dir, f"sim_v4_{name}.json")
+        with open(fn, "w", encoding="utf-8") as f:
+            json.dump(out, f, ensure_ascii=False, indent=1)
+        print(f"    → 已存 {fn}")
+    return out
 
 
-def run_window(name, start, kl, sh):
-    """单窗口：三账户独立 5 万，盘中触发近似回放。"""
+def run_window(name, start, kl, sh, *, output_dir=None):
+    """单窗口：三账户独立 2 万，盘中触发近似回放。"""
     # 公共交易日（5只+上证都有）
     dset = set(kl["600900"]["dates"])
     for c in kl:
@@ -285,7 +280,6 @@ def run_window(name, start, kl, sh):
     seq_pos = {c: {d: i for i, d in enumerate(k["dates"])} for c, k in kl.items()}
     seq_pos["sh000001"] = {d: i for i, d in enumerate(sh["dates"])}
     sh_pos = seq_pos["sh000001"]
-    n_stock = len(POOL)
 
     # 预热期：窗口起点前推 90 交易日（analyze ≥30 + MA60），只走信号不记账
     pre = sorted(d for d in dset if d < start)[-90:] if any(d < start for d in dset) else []
@@ -297,7 +291,7 @@ def run_window(name, start, kl, sh):
                  "trades": [], "equity": [], "notes": []} for k, cfg in ACCOUNTS.items()}
     buy_plan = {}  # code -> plan
     curves = {k: [] for k in ORDER}
-    plan_date = None
+    pending_exits = {key: set() for key in ORDER}
 
     for di, day in enumerate(seq):
         in_win = day not in warm
@@ -332,8 +326,8 @@ def run_window(name, start, kl, sh):
         overheat = False  # 无全市场历史 breadth，关闭（近似）
 
         # ===== 卖出（盘中触发）先于买入（warm 期不交易，仅算信号） =====
-        if not in_win:
-            continue  # warm：下一日继续推进
+        if not in_win and day != pre[-1]:
+            continue
         for key in ORDER:
             cfg = ACCOUNTS[key]
             a = accts[key]
@@ -345,17 +339,10 @@ def run_window(name, start, kl, sh):
                     continue
                 o, hi, lo = k["opens"][j], k["highs"][j], k["lows"][j]
                 sig = sigs.get(code)
-                if hi > p.get("peak", p["cost"]):
-                    p["peak"] = hi
-                gain = hi / p["cost"] - 1
-                sell = None
+                sell = ("full", o, "昨日收盘信号转弱") if code in pending_exits[key] else None
                 # 止盈：盘中 high ≥ tp → 减半仓（让剩余仓位继续跑）
-                if p.get("tp") and hi >= p["tp"]:
-                    sell = ("half", p["tp"], "止盈减半 %.2f(+%.0f%%)" % (p["tp"], (p["tp"] / p["cost"] - 1) * 100))
-                # 保本抬止损（纪律）
-                if not sell and p.get("be_at") and gain >= p["be_at"] * 100 and not p.get("be_on"):
-                    p["be_on"] = True
-                    p["stop_atr"] = p["cost"] * 1.002
+                if not sell and p.get("tp") and hi >= p["tp"]:
+                    sell = ("half", max(o, p["tp"]), "止盈减半 %.2f(+%.0f%%)" % (p["tp"], (p["tp"] / p["cost"] - 1) * 100))
                 # 破止损（低点 ≤ stop；开盘跳空低于 stop 按开盘）→ 全清
                 if not sell and p.get("stop_atr"):
                     st = p["stop_atr"]
@@ -363,22 +350,16 @@ def run_window(name, start, kl, sh):
                         sell = ("full", o if o <= st else st, "破止损 %.2f" % st)
                 if not sell and p.get("stop_ma"):
                     st = p["stop_ma"]
-                    if lo <= st and sig and sig.change_pct < -3.0:
-                        sell = ("full", st, "破MA20 %.2f 当日%+.1f%%" % (st, sig.change_pct))
+                    if lo <= st and st <= p["prev_close"] * 0.97:
+                        sell = ("full", min(o, st), "破MA20且跌幅超过3%")
                 # 移动止盈：浮盈≥trail_on 后峰值回落 trail → 减半仓（主升中只减不加抛）
                 if not sell and p.get("trail") and p.get("peak", 0) > p["cost"] * (1 + (p.get("trail_on") or 0.12)) \
                         and lo / p["peak"] - 1 <= -p["trail"]:
-                    sell = ("half", p["peak"] * (1 - p["trail"]),
+                    sell = ("half", min(o, p["peak"] * (1 - p["trail"])),
                             "移动止盈减半 峰+%.0f%%回落%.0f%%" % ((p["peak"] / p["cost"] - 1) * 100,
                                                               p["trail"] * 100))
-                # 信号转弱：次日开盘全清
-                if not sell and sig and sig.signal_key in ("sell", "reduce") and in_win:
-                    nxt = seq[di + 1] if di + 1 < len(seq) else None
-                    if nxt:
-                        jn = seq_pos[code].get(nxt)
-                        if jn is not None:
-                            opx = k["opens"][jn]
-                            sell = ("full", opx, "信号转%s(%d分) 次日开%.2f" % (sig.signal, sig.score, opx))
+                if sig and sig.signal_key in ("sell", "reduce"):
+                    pending_exits[key].add(code)
                 if sell:
                     kind, price, reason = sell
                     shares = p["shares"]
@@ -401,15 +382,18 @@ def run_window(name, start, kl, sh):
                         p["shares"] -= shares  # 保留剩余仓
                     else:
                         del a["positions"][code]
+                        pending_exits[key].discard(code)
+                        continue
+                p["peak"] = max(p["peak"], sig.close if sig else o)
+                if p.get("be_at") and p["peak"] >= p["cost"] * (1 + p["be_at"]):
+                    p["be_on"] = True
+                    p["stop_atr"] = max(p.get("stop_atr") or 0, p["cost"] * 1.002)
+                p["prev_close"] = k["closes"][j]
 
         # ===== 买入：昨日收盘计划 → 今日 low ≤ buy_below 触发 =====
         for key in ORDER:
             cfg = ACCOUNTS[key]
             a = accts[key]
-            if macro_def:
-                continue  # 宏观防御期：不建新仓
-            if mkt_bear and cfg["mkt_gate"]:
-                continue
             for ck, pl in list(buy_plan.items()):
                 if ck[1] != key:
                     continue
@@ -431,9 +415,9 @@ def run_window(name, start, kl, sh):
                     trig = True
                 else:
                     trig = lo <= pl["buy_below"]
-                    price = pl["buy_below"]
+                    price = min(o, pl["buy_below"])
                 if trig:
-                    budget = min(CASH_START * cfg["budget_frac"], a["cash"] * 0.98)
+                    budget = min(CASH_START * cfg["budget_frac"], max(0, a["cash"] - CASH_START * cfg["cash_reserve"]) / (1 + FEE))
                     shares = int(budget / price / 100) * 100
                     if shares > 0:
                         cost = shares * price
@@ -445,7 +429,7 @@ def run_window(name, start, kl, sh):
                             "tp": pl["tp"], "trail": cfg.get("trail"),
                             "trail_on": cfg.get("trail_on"),
                             "be_at": cfg.get("be_at"), "be_on": False,
-                            "peak": price, "score": pl["score"],
+                            "peak": price, "score": pl["score"], "prev_close": k["closes"][j],
                         }
                         a["trades"].append({"action": "buy", "date": day, "code": code,
                                             "name": POOL[code], "price": round(price, 3),
@@ -459,7 +443,7 @@ def run_window(name, start, kl, sh):
             cfg = ACCOUNTS[key]
             if macro_def:
                 continue
-            if mkt_bear and cfg["mkt_gate"]:
+            if mkt_bear and key != "aggressive":
                 continue
             cands = []
             brokes = []
@@ -602,10 +586,12 @@ def run_window(name, start, kl, sh):
                            "cost": p["cost"], "buy_date": p["buy_date"]}
                           for c, p in a["positions"].items()],
         }
-    fn = os.path.join(BASE_DIR, "data", "sim_pool_%s.json" % name)
-    with open(fn, "w", encoding="utf-8") as f:
-        json.dump(out, f, ensure_ascii=False, indent=1)
-    print("    → 已存 %s" % fn)
+    if output_dir:
+        fn = os.path.join(output_dir, f"sim_pool_{name}.json")
+        with open(fn, "w", encoding="utf-8") as f:
+            json.dump(out, f, ensure_ascii=False, indent=1)
+        print(f"    → 已存 {fn}")
+    return out
 
 
 if __name__ == "__main__":

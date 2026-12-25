@@ -33,8 +33,9 @@ import argparse
 import json
 import os
 import sys
-import time
-from datetime import datetime
+
+from src import sim_execution as ex
+from datetime import datetime, timedelta
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE_DIR)
@@ -68,18 +69,18 @@ NAMES = dict(POOL)
 # 与 159525 相关性 0.92（同为红利低波指数）但分散后仍小幅增益；单标的策略 +41.5%/13笔。
 WEIGHTS = {"601988": 0.5, "601985": 0.5, "601398": 0.5, "601225": 0.5, "515450": 0.5}
 CORE_CODES = [c for c in CODES if c not in WEIGHTS]
-WSUM = len(CORE_CODES) + sum(WEIGHTS.values())  # = 8.0
+WSUM = sum(WEIGHTS.get(code, 1.0) for code in CODES)
+COOLDOWN_DAYS = 7
 
 
 def unit_budget(code):
-    """单标的一份总预算：核心按 1/6 等分，扩池按 0.5/8 给半份。"""
-    if code in WEIGHTS:
-        return RULE["start_cash"] * WEIGHTS[code] / WSUM
-    return RULE["start_cash"] / len(CORE_CODES)
+    """统一归一化权重，核心一份，扩池半份。"""
+    return RULE["start_cash"] * WEIGHTS.get(code, 1.0) / WSUM
+
 
 RULE = {
     "label": "红利回踩·长持",
-    "start_cash": 100000.0,
+    "start_cash": 20000.0,
     "fee": 0.0008,
     "dip": 0.04,        # 回踩 MA20 下方 4%
     "floor": 0.15,      # 仍在 MA60 上方 15% 内，否则不接飞刀
@@ -122,11 +123,11 @@ BACKTEST = {
 
 
 def now_ts():
-    return time.strftime("%Y-%m-%d %H:%M:%S")
+    return ex.now_cn().strftime("%Y-%m-%d %H:%M:%S")
 
 
 def today():
-    return time.strftime("%Y-%m-%d")
+    return now_ts()[:10]
 
 
 def load():
@@ -218,19 +219,8 @@ def equity(st):
 
 
 def lot_shares(price, budget, cash=None):
-    """按一手 100 股取整；预算买不到 1 手时，只要总现金够就买 1 手。
-
-    高价股（如美的 89.6 元，每档预算仅 5555 元）否则永远买不进，
-    回测的「连续份额」假设在实盘不成立。
-    """
-    unit = price * (1 + RULE["fee"])
-    n = int(budget / (unit * RULE["lot"])) * RULE["lot"]
-    if cash is not None:
-        # 预算与实际可用现金取小，否则「预算够、现金不够」会被 buy_lot 拒掉，漏掉本该成交的档
-        n = min(n, int(cash / (unit * RULE["lot"])) * RULE["lot"])
-        if n <= 0 and cash >= RULE["lot"] * unit:
-            n = RULE["lot"]
-    return max(0, n)
+    """按一手取整，含费成本必须在档位预算和可用现金内。"""
+    return ex.buy_quantity("", price, min(budget, cash) if cash is not None else budget, RULE["fee"])
 
 
 def buy_lot(st, code, price, date, hms, why=""):
@@ -238,8 +228,15 @@ def buy_lot(st, code, price, date, hms, why=""):
     lots = pos["lots"] if pos else 0
     if lots >= RULE["maxl"]:
         return 0
-    budget = unit_budget(code) / RULE["maxl"]
-    shares = lot_shares(price, min(budget, st["cash"]), cash=st["cash"])
+    ceiling = unit_budget(code)
+    held_cost = pos["avg"] * pos["shares"] * (1 + RULE["fee"]) if pos else 0
+    budget = min(ceiling / RULE["maxl"], ceiling - held_cost, st["cash"])
+    shares = lot_shares(price, budget)
+    if not shares and not any(entry.get("date") == date and entry.get("code") == code
+                              for entry in st.get("skips", [])):
+        skips = st.setdefault("skips", [])
+        skips.append({"date": date, "code": code, "reason": "档位预算或现金不足一手"})
+        st["skips"] = skips[-100:]
     if shares <= 0:
         return 0
     cost = shares * price * (1 + RULE["fee"])
@@ -252,6 +249,7 @@ def buy_lot(st, code, price, date, hms, why=""):
                "buy_date": date, "ts": now_ts(), "levels": {}}
         st["positions"].append(pos)
     pos["avg"] = (pos["avg"] * pos["shares"] + price * shares) / (pos["shares"] + shares)
+    ex.lock_buy(pos, date, shares)
     pos["shares"] += shares
     pos["lots"] += 1
     pos["last"] = price
@@ -264,7 +262,7 @@ def buy_lot(st, code, price, date, hms, why=""):
 
 
 def sell_part(st, pos, price, shares, date, hms, why=""):
-    shares = min(shares, pos["shares"])
+    shares = ex.sell_quantity(pos, date, shares, trades=st["trades"])
     if shares <= 0:
         return 0
     proceeds = shares * price * (1 - RULE["fee"])
@@ -282,55 +280,48 @@ def sell_part(st, pos, price, shares, date, hms, why=""):
     return shares
 
 
-def step(st, code, price, lv, date, hms, allow_buy=True):
-    """单标的单步决策：先按信号建 1 档，再判减档/清仓。返回动作列表。"""
-    acts = []
+def step(st, code, price, lv, date, hms, allow_buy=True, *, allow_sell=True):
+    """先清仓、再减档、最后建仓。同一轮只执行一种动作。"""
     pos = position_of(st, code)
     if pos:
         pos["last"] = price
         pos["levels"] = lv or {}
-    lots = pos["lots"] if pos else 0
-    # 同标的一日最多建 1 档：只看当日已成交的买单，不依赖 pos['buy_date']（它可能仍是首档日期）
-    day_bought = any(
-        t["code"] == code and t["action"] == "buy" and t["ts"].startswith(date)
-        for t in st["trades"])
-
-    # 建仓：回踩 MA20 下方 dip，且未跌破 MA60 地板（不接飞刀）
-    if (allow_buy and lv and lots < RULE["maxl"] and not day_bought
-            and price <= lv["dip_price"] and price > lv["floor_price"]):
-        n = buy_lot(st, code, price, date, hms, why="回踩MA20-4%建仓")
-        if n:
-            acts.append("buy")
-
-    pos = position_of(st, code)
-    if not pos or not lv:
-        return acts
-    gain = price / pos["avg"] - 1 if pos["avg"] else 0
-    # 减一档：+15% 且不止 1 档
-    if gain >= RULE["tp"] and pos["lots"] > 1:
-        per = int(pos["shares"] / pos["lots"] / RULE["lot"]) * RULE["lot"]
-        if per <= 0:                       # 档位份额不足 1 手时至少卖 1 手，绝不回退成清仓
-            per = min(RULE["lot"], pos["shares"])
-        sell_part(st, pos, price, per, date, hms, why="浮盈+15%减一档")
-        pos["lots"] -= 1
-        acts.append("trim")
-        pos = position_of(st, code)
-        if not pos:
-            return acts
-        gain = price / pos["avg"] - 1 if pos["avg"] else 0
-    # 全清：跌破 MA60 下方 12% 或亏 10%
-    if price < lv["exit_price"] or gain <= -RULE["sl"]:
-        why = "跌破MA60-12%清仓" if price < lv["exit_price"] else "亏10%止损清仓"
-        sell_part(st, pos, price, pos["shares"], date, hms, why=why)
-        acts.append("clear")
-    return acts
+    if not lv:
+        return []
+    gain = price / pos["avg"] - 1 if pos and pos["avg"] else 0
+    if pos and (pos.get("exit_pending") or price < lv["exit_price"] or gain <= -RULE["sl"]):
+        why = pos.get("exit_pending") or ("跌破MA60-12%清仓" if price < lv["exit_price"] else "亏10%止损清仓")
+        pos["exit_pending"] = why
+        if allow_sell and sell_part(st, pos, price, pos["shares"], date, hms, why=why):
+            if not pos["shares"]:
+                st.setdefault("last_exit", {})[code] = date
+            return ["clear" if not pos["shares"] else "trim"]
+        return []
+    if pos and gain >= RULE["tp"] and pos["lots"] > 1:
+        per = max(RULE["lot"], pos["shares"] // pos["lots"] // RULE["lot"] * RULE["lot"])
+        if allow_sell and sell_part(st, pos, price, per, date, hms, why="浮盈+15%减一档"):
+            pos["lots"] -= 1
+            return ["trim"]
+        return []
+    last_exit = st.get("last_exit", {}).get(code)
+    if last_exit and datetime.fromisoformat(date) - datetime.fromisoformat(last_exit) < timedelta(days=COOLDOWN_DAYS):
+        return []
+    if (allow_buy and (not pos or pos["lots"] < RULE["maxl"])
+            and max(lv["floor_price"], lv["exit_price"]) <= price <= lv["dip_price"]
+            and price > lv["floor_price"]
+            and not any(t["code"] == code and t["ts"].startswith(date) for t in st["trades"])):
+        if buy_lot(st, code, price, date, hms, why="回踩MA20-4%建仓"):
+            return ["buy"]
+    return []
 
 
-def refresh_plan(st, quotes=None, use_cache=True):
+def refresh_plan(st, quotes=None, use_cache=True, *, prior=None):
     """重算 MA/买点，写 st['plan']。quotes 用于填现价。"""
     plan = []
     for code, name in POOL:
         _d, closes = closed_closes(code, use_cache=use_cache)
+        if prior and (not _d or _d[-1] < prior):
+            _d, closes = closed_closes(code, use_cache=False)
         lv = levels(closes) or {}
         q = (quotes or {}).get(code) or {}
         last = q.get("price") or (closes[-1] if closes else None)
@@ -339,6 +330,7 @@ def refresh_plan(st, quotes=None, use_cache=True):
             "code": code, "name": q.get("name") or name,
             "last": last, "chg": q.get("change"),
             "ma20": lv.get("ma20"), "ma60": lv.get("ma60"),
+            "signal_date": _d[-1] if _d else None,
             "dip_price": lv.get("dip_price"), "floor_price": lv.get("floor_price"),
             "exit_price": lv.get("exit_price"),
             "lots": pos["lots"] if pos else 0,
@@ -394,6 +386,7 @@ def replay(st, verbose=True):
     dates = sorted(set().union(*[set(bars[c][0]) for c in CODES]))
     st["positions"], st["trades"], st["equity_curve"] = [], [], []
     st["cash"] = RULE["start_cash"]
+    st["last_exit"], st["skips"] = {}, []
     for date in dates:
         for code in CODES:
             j = idx[code].get(date)
@@ -421,19 +414,14 @@ def replay(st, verbose=True):
 
 
 def in_session(now=None):
-    """A 股交易时段（含集合竞价与尾盘缓冲）；非交易时段只刷行情、不交易。"""
-    now = now or datetime.now()
-    if now.weekday() >= 5:
-        return False
-    hm = now.strftime("%H:%M")
-    return ("09:15" <= hm <= "11:35") or ("12:55" <= hm <= "15:05")
+    return ex.in_session(now)
 
 
-def _live_quotes():
+def _live_quotes(*, execution=False):
     """实时快照（带 change 当日涨跌幅）；失败返回空 dict，不阻塞写账本。"""
     try:
         from src import data_provider as dp
-        return dp.fetch_quotes(CODES) or {}
+        return dp.fetch_quotes(CODES, execution=execution) or {}
     except Exception as e:
         print("快照失败:", e)
         return {}
@@ -441,19 +429,30 @@ def _live_quotes():
 
 def intraday(st):
     """盘中巡检：先刷现价/买点；只在交易时段逐标 step，非交易时段仅刷新行情。"""
-    date, hms = today(), time.strftime("%H:%M:%S")
-    quotes = _live_quotes()
-    if quotes:
-        refresh_plan(st, quotes, use_cache=True)   # 每次都刷新现价/买点/当日涨幅（K 线走缓存）
-    else:
-        refresh_plan(st, use_cache=True)           # 无行情时退回 K 线收盘价
-    if not in_session():
-        snapshot_curve(st, date)
-        log(st, "非交易时段：仅刷新行情 %d/%d" % (len(quotes), len(CODES)))
+    date = today()
+    trading = in_session()
+    prior = ex.previous_session(date) if trading else None
+    refresh_plan(st, use_cache=True, prior=prior)
+    quotes = _live_quotes(execution=True)
+    fill_date, hms = now_ts().split()
+    if fill_date != date:
+        return 0
+    quotes = {code: q for code, q in quotes.items() if (q.get("quote_time") or "")[:10] == date}
+    for row in st["plan"]:
+        q = quotes.get(row["code"])
+        if q and q.get("price"):
+            row["last"], row["chg"] = q["price"], q.get("change")
+            if row["dip_price"]:
+                row["dist_pct"] = round((q["price"] / row["dip_price"] - 1) * 100, 2)
+    for p in st["positions"]:
+        q = quotes.get(p["code"])
+        if q and q.get("price"):
+            p["last"], p["last_chg"] = q["price"], q.get("change")
+    if not trading or not prior or not ex.session_at(date, hms):
         return 0
     lv_by_code = {}
     for row in st["plan"]:
-        if row["ma20"] and row["ma60"]:
+        if row["ma20"] and row["ma60"] and row["signal_date"] == prior:
             lv_by_code[row["code"]] = {
                 "ma20": row["ma20"], "ma60": row["ma60"],
                 "dip_price": row["dip_price"], "floor_price": row["floor_price"],
@@ -462,13 +461,16 @@ def intraday(st):
     n = 0
     for code in CODES:
         q = quotes.get(code)
-        if not q or not q.get("price"):
+        if not ex.fresh_quote(q, date, hms):
             continue
-        acts = step(st, code, float(q["price"]), lv_by_code.get(code), date, hms)
+        acts = step(st, code, float(q["price"]), lv_by_code.get(code), date, hms,
+                    allow_buy=ex.can_fill(code, q, date, hms, "buy"),
+                    allow_sell=ex.can_fill(code, q, date, hms, "sell"))
         n += len(acts)
         if acts:
             print("  %s %s %s @%.3f" % (hms, code, "/".join(acts), float(q["price"])))
-    snapshot_curve(st, date)
+    if any(ex.fresh_quote(q, date, hms) for q in quotes.values()):
+        snapshot_curve(st, date)
     log(st, "巡检 %s：行情 %d/%d，触发 %d 笔" % (hms, len(quotes), len(CODES), n))
     return n
 

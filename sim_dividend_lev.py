@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""焚决 · 130% 杠杆红利三 ETF 组合（复刻用户 2026-12-23 提供的回测图）。
+"""焚决 · 515450/512890 红利低波各半、无杠杆日度再平衡。
 
-规则（与图底部说明逐条对应）：
-  · 标的：515080 中证红利ETF招商 / 515450 红利低波50ETF南方 / 512890 红利低波ETF华泰柏瑞
-  · 三只各 1/3 资金，日度再平衡
-  · 单只目标上限 130%/3 = 43.3% 总资金；组合总仓位上限 130%
-  · 仓位 >100% 的部分按 5% 年化计息（融资），闲置现金按 1% 年化
-  · 回测不计交易费用；模拟盘按 ETF 单边 0.08% 计
+2026-12-24 起从三 ETF 130% 杠杆实测口径切换为图中「最稳备选」：
+515450 红利低波50ETF南方 + 512890 红利低波ETF华泰柏瑞，各 50%，满仓无杠杆，
+每日 14:50 日度再平衡。旧三 ETF 图口径保留在回测审计中作历史对照。
 
 图口径（2021-01 ~ 2026-11）：
   杠杆组合 +130.6% / 年化 +15.26% / MDD -12.8% / Sharpe 1.45
@@ -23,13 +20,13 @@
   python3 sim_dividend_lev.py --status
 """
 import argparse
-from datetime import datetime
 import json
 import math
 import os
 import statistics
 import sys
-import time
+
+from src import sim_execution as ex
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE_DIR)
@@ -37,21 +34,26 @@ sys.path.insert(0, os.path.join(BASE_DIR, "src"))
 DATA_DIR = os.path.join(BASE_DIR, "data")
 STATE = os.path.join(DATA_DIR, "sim_dividend_lev.json")
 
-POOL = [
+CORE_POOL = [
     ("515080", "中证红利ETF招商"),
+    ("515450", "红利低波50ETF南方"),
+    ("512890", "红利低波ETF华泰柏瑞"),
+]
+POOL = [
     ("515450", "红利低波50ETF南方"),
     ("512890", "红利低波ETF华泰柏瑞"),
 ]
 CODES = [c for c, _ in POOL]
 NAMES = dict(POOL)
+HIST_CODES = [c for c, _ in CORE_POOL]
 
-TARGET_GROSS = 1.30
-PER_ET_CAP = TARGET_GROSS / 3          # 43.3%
-FIN_RATE = 0.05
+TARGET_GROSS = 1.00
+PER_ET_CAP = TARGET_GROSS / len(POOL)
+FIN_RATE = 0.0
 CASH_RATE = 0.01
 FEE = 0.0008                           # 模拟盘单边费用（回测图口径为 0）
 REBAL_HM = "14:50"                     # 每日再平衡时点，避开开盘动量段
-START_CASH = 100000.0
+START_CASH = 20000.0
 
 CHART_BACKTEST = {
     "window": "2021-01 ~ 2026-11",
@@ -66,13 +68,46 @@ CHART_BACKTEST = {
              "所有建/加/减仓目标 ×1.3；仓位 >100% 部分按 5% 年化计息，闲置现金按 1%；不计费用。"),
 }
 
+# 图顶部三条策略的逐条核对（2026-12-23 用户要求）。
+# 结论：三条线风险指标都被同一套平滑/低频口径压扁（MDD 约 ×0.5、Sharpe 约 ×2），
+# 但收益仍按满仓日度复利，属于收益与风险不同源；50/50 基准的收益也对不上。
+CHART_AUDIT = {
+    "lev": {
+        "line": "杠杆组合 +130.6% / 15.26% / -12.8% / 1.45",
+        "total": "对得上：本机 +131.1% vs 图 +130.6%",
+        "risk": "对不上：本机 MDD -24.9%、Sharpe 0.73，图 -12.8%、1.45（MDD 压到 0.51 倍、Sharpe 放大 1.9 倍）",
+        "gross": "对不上：恒定 130% 满仓，图均仓 58%、期末 39%",
+    },
+    "nolev": {
+        "line": "无杠杆组合 +95.8% / 12.10% / -9.9% / 1.50",
+        "total": "也对不上：本机 +104.4% vs 图 +95.8%（差 8.6pp，不只是风险口径）",
+        "risk": "对不上：本机 MDD -19.1%、Sharpe 0.76（MDD 压到 0.52 倍、Sharpe 放大 2.0 倍）",
+        "gross": "无杠杆满仓 100%，图未单独给无杠杆仓位",
+    },
+    "idx5050": {
+        "line": "50/50 指数 +75.7% / 10.06% / -17.0% / 0.72",
+        "total": "对不上：本机 515080+515450 等权 +112.0% vs 图 +75.7%（差 36.3pp）",
+        "risk": "最接近：本机 MDD -20.8% vs 图 -17.0%、Sharpe 0.76 vs 0.72；这条才像真实日度口径",
+        "gross": "无杠杆 100%",
+    },
+    "cross": (
+        "三条线同源：图内杠杆/无杠杆 MDD 比 1.293≈1.30、Sharpe 比 0.97≈1.00，"
+        "说明杠杆线只是无杠杆净值 ×1.3，风险指标却一起被压扁；"
+        "而 50/50 是唯一风险指标接近真实的线。"
+        "按图自报年化/Sharpe 反推隐含波动：杠杆 9.83%、无杠杆 7.40%，"
+        "三 ETF 等权实际日度波动 17.31%（130% 仓 22.50%、58% 仓 10.04%），"
+        "只有 58% 仓位能解释杠杆线 Sharpe，但那样收益只有约 +59%，达不到 +130.6%。"
+        "结论：图的收益层用满仓日度复利、风险层用约 58% 仓或平滑净值，属混合口径，三条线都不宜直接采信。"
+    ),
+}
+
 
 def now_ts():
-    return time.strftime("%Y-%m-%d %H:%M:%S")
+    return ex.now_cn().strftime("%Y-%m-%d %H:%M:%S")
 
 
 def today():
-    return time.strftime("%Y-%m-%d")
+    return now_ts()[:10]
 
 
 def load():
@@ -99,9 +134,10 @@ def new_state():
             "target_gross": TARGET_GROSS, "per_et_cap": PER_ET_CAP,
             "fin_rate": FIN_RATE, "cash_rate": CASH_RATE, "fee": FEE,
             "rebal_hm": REBAL_HM,
-            "pool": [{"code": c, "name": n, "weight": 1.0 / 3} for c, n in POOL],
+            "pool": [{"code": c, "name": n, "weight": 1.0 / len(POOL)} for c, n in POOL],
             "backtest": {"chart": CHART_BACKTEST, "local": {}},
-            "note": CHART_BACKTEST["rule"],
+            "no_autoreplay": True,
+            "note": "515450 与 512890 各 50%，满仓无杠杆，每日 14:50 日度再平衡；模拟盘单边费用 0.08%。",
         },
         "cash": START_CASH,
         "positions": [],
@@ -124,9 +160,9 @@ def daily_closes(code, count=1500):
     return list(k.get("dates") or []), [float(x) for x in (k.get("closes") or [])]
 
 
-def fetch_quotes():
+def fetch_quotes(codes=None):
     from src import data_provider as dp
-    return dp.fetch_quotes(CODES) or {}
+    return dp.fetch_quotes(codes or CODES, execution=True) or {}
 
 
 def position_of(st, code):
@@ -153,13 +189,12 @@ def daily_carry(gross, eq):
     return (over * FIN_RATE - idle * CASH_RATE) / 365.0
 
 
-def rebalance(st, prices, date, hms, fee=FEE):
-    """把三只调回 权益/3×1.3；返回 (买卖笔数, 总仓位)。"""
+def rebalance(st, prices, date, hms, fee=FEE, *, quotes=None, slippage=0.0):
+    """把当前池调回等权目标；返回 (买卖笔数, 总仓位)。"""
     eq = equity(st, prices)
     if eq <= 0:
         return 0, 0.0
     target = eq / len(POOL) * TARGET_GROSS
-    # 融资额度：总持仓市值上限 TARGET_GROSS×权益，现金允许为负（融资负债）。
     max_gross = TARGET_GROSS * eq
     rows = []
     for code, name in POOL:
@@ -173,17 +208,17 @@ def rebalance(st, prices, date, hms, fee=FEE):
     acts = 0
     for diff, code, name, px, pos in rows:
         if diff > 0 and pos and pos["shares"] > 0:
-            if diff >= pos["shares"] * px:
-                shares = pos["shares"]
-            else:
-                shares = int(diff / px)
+            if quotes is not None and not ex.can_fill(code, quotes.get(code), date, hms, "sell"):
+                continue
+            shares = ex.sell_quantity(pos, date, int(diff / px), st["trades"])
             if shares <= 0:
                 continue
-            proceeds = shares * px * (1 - fee)
+            fill = px * (1 - slippage)
+            proceeds = shares * fill * (1 - fee)
             st["cash"] += proceeds
             pnl = proceeds - shares * pos["avg"] * (1 + fee)
             st["trades"].append({"action": "sell", "ts": "%s %s" % (date, hms), "code": code,
-                                 "name": name, "price": round(px, 4), "shares": shares,
+                                 "name": name, "price": round(fill, 4), "shares": shares,
                                  "pnl": round(pnl, 2), "reason": "日度再平衡"})
             pos["shares"] -= shares
             pos["last"] = px
@@ -191,32 +226,76 @@ def rebalance(st, prices, date, hms, fee=FEE):
                 st["positions"].remove(pos)
             acts += 1
         elif diff < 0:
-            need = -diff
-            shares = int(need / (px * (1 + fee)))
-            cost = shares * px * (1 + fee)
-            room = max(0.0, max_gross - sum(p["shares"] * prices.get(p["code"], p["last"])
-                                            for p in st["positions"]))
-            # 现金为正时可叠加现金；现金已为负（已用融资）时只能再用剩余融资额度。
-            budget = room + max(0.0, st["cash"])
-            if cost > budget:
-                shares = int(budget / (px * (1 + fee)))
-                cost = shares * px * (1 + fee)
+            if quotes is not None and not ex.can_fill(code, quotes.get(code), date, hms, "buy"):
+                continue
+            fill = px * (1 + slippage)
+            marked = sum(p["shares"] * prices.get(p["code"], p["last"]) for p in st["positions"])
+            room = max(0.0, max_gross - marked)
+            financing = max(0.0, TARGET_GROSS - 1) * eq
+            budget = min(-diff, room, st["cash"] + financing)
+            shares = ex.buy_quantity(code, fill, budget, fee)
             if shares <= 0:
                 continue
+            cost = shares * fill * (1 + fee)
             st["cash"] -= cost
             pos = position_of(st, code)
             if pos is None:
                 pos = {"code": code, "name": name, "shares": 0, "avg": 0.0,
                        "last": px, "last_chg": None, "buy_date": date}
                 st["positions"].append(pos)
-            pos["avg"] = (pos["avg"] * pos["shares"] + px * shares) / (pos["shares"] + shares)
+            pos["avg"] = (pos["avg"] * pos["shares"] + fill * shares) / (pos["shares"] + shares)
+            ex.lock_buy(pos, date, shares)
             pos["shares"] += shares
             pos["last"] = px
             st["trades"].append({"action": "buy", "ts": "%s %s" % (date, hms), "code": code,
-                                 "name": name, "price": round(px, 4), "shares": shares,
+                                 "name": name, "price": round(fill, 4), "shares": shares,
                                  "amount": round(cost, 2), "reason": "日度再平衡"})
             acts += 1
     return acts, gross_of(st, prices)
+
+
+def migrate_strategy(st, prices, date, hms, *, quotes=None):
+    """把旧三 ETF 账本按当前市价换到新池，保留连续权益与历史。"""
+    old = [x.get("code") for x in (st.get("meta", {}).get("pool") or [])]
+    if old == CODES:
+        return False
+    needed = {p["code"] for p in st.get("positions", [])} | set(CODES)
+    if any(not prices.get(code) for code in needed):
+        return False
+    if any(ex.sellable(pos, date, st["trades"]) < pos["shares"]
+           or (quotes is not None and not ex.can_fill(pos["code"], quotes.get(pos["code"]), date, hms, "sell"))
+           for pos in st["positions"]):
+        return False
+    if quotes is not None and any(not ex.can_fill(code, quotes.get(code), date, hms, "buy") for code in CODES):
+        return False
+    history = st["meta"].setdefault("strategy_history", [])
+    history.append({
+        "switched_at": "%s %s" % (date, hms),
+        "from": old,
+        "to": CODES,
+        "target_gross": TARGET_GROSS,
+    })
+    for pos in list(st.get("positions", [])):
+        px = prices[pos["code"]]
+        shares = pos["shares"]
+        proceeds = shares * px * (1 - FEE)
+        st["cash"] += proceeds
+        st["trades"].append({
+            "action": "sell", "ts": "%s %s" % (date, hms), "code": pos["code"],
+            "name": pos["name"], "price": round(px, 4), "shares": shares,
+            "pnl": round(proceeds - shares * pos["avg"] * (1 + FEE), 2),
+            "reason": "策略切换：清仓旧池",
+        })
+    st["positions"] = []
+    st["meta"].update({
+        "pool": [{"code": c, "name": n, "weight": 1.0 / len(POOL)} for c, n in POOL],
+        "target_gross": TARGET_GROSS, "per_et_cap": PER_ET_CAP,
+        "fin_rate": FIN_RATE, "strategy_version": "450/890 各半 · 无杠杆",
+        "note": "515450 与 512890 各 50%，满仓无杠杆，每日 14:50 日度再平衡；模拟盘单边费用 0.08%。",
+    })
+    acts, _ = rebalance(st, prices, date, hms, quotes=quotes)
+    log(st, "策略切换至 515450/512890 各半、无杠杆；清仓并重建 %d 笔" % (len(needed) + acts))
+    return True
 
 
 def metrics(curve):
@@ -236,14 +315,37 @@ def metrics(curve):
     return {"total": eqs[-1] / eqs[0] - 1, "ann": ann, "mdd": -mdd, "sharpe": sharpe}
 
 
+def chart_window_metrics(curve):
+    """图口径复核：截到 2026-11-30，输出图同名四指标。"""
+    end = "2026-11-30"
+    return metrics([(d, e) for d, e in curve if d <= end])
+
+
+def chart_diff(chart, local):
+    """图 vs 本机逐项差值（pp / Sharpe 差），用于页面逐条核对。"""
+    def num(x):
+        return float(x) if isinstance(x, (int, float)) else 0.0
+    out = {}
+    for k in ("lev", "nolev", "idx5050"):
+        c, l = chart.get(k) or {}, local.get(k) or {}
+        d = {}
+        for f in ("total", "ann", "mdd"):
+            d[f] = round((num(c.get(f)) - num(l.get(f))) * 100, 1)
+        d["sharpe"] = round(num(c.get("sharpe")) - num(l.get("sharpe")), 2)
+        out[k] = d
+    return out
+
+
 def backtest(verbose=True):
     data = {}
-    for code in CODES:
+    for code in HIST_CODES:
         d, c = daily_closes(code, 1500)
         data[code] = dict(zip(d, c))
-    dates = sorted(set.intersection(*[set(data[c]) for c in CODES]))
+    dates = sorted(set.intersection(*[set(data[c]) for c in HIST_CODES]))
     dates = [d for d in dates if d >= "2021-01-01"]
     curves = {1.0: [], 1.3: []}
+    risk_gross = 0.58
+    curves["risk"] = []
     for lev in (1.0, 1.3):
         eq = 1.0
         for i, d in enumerate(dates):
@@ -251,10 +353,21 @@ def backtest(verbose=True):
                 curves[lev].append((d, eq))
                 continue
             prev = dates[i - 1]
-            r = sum(data[c][d] / data[c][prev] - 1 for c in CODES) / 3
+            r = sum(data[c][d] / data[c][prev] - 1 for c in HIST_CODES) / 3
             eq *= 1 + lev * r
             eq -= daily_carry(lev, eq)
             curves[lev].append((d, eq))
+
+    eq = 1.0
+    for i, d in enumerate(dates):
+        if i == 0:
+            curves["risk"].append((d, eq))
+            continue
+        prev = dates[i - 1]
+        r = sum(data[c][d] / data[c][prev] - 1 for c in HIST_CODES) / 3
+        eq *= 1 + risk_gross * r
+        eq -= daily_carry(risk_gross, eq)
+        curves["risk"].append((d, eq))
 
     # 50/50 指数代理：515080（中证红利）+ 515450（红利低波50）等权、日度再平衡、无杠杆
     from src import data_provider as dp
@@ -275,16 +388,51 @@ def backtest(verbose=True):
         eq *= 1 + r
         curve_idx.append((d, eq))
 
+    # 最稳备选：515450（红利低波50）+ 512890（红利低波）各 50%，日度再平衡、无杠杆
+    eq = 1.0
+    curve_alt = []
+    for i, d in enumerate(dates):
+        if i == 0:
+            curve_alt.append((d, eq))
+            continue
+        p = dates[i - 1]
+        r = ((data["515450"][d] / data["515450"][p] - 1)
+             + (data["512890"][d] / data["512890"][p] - 1)) / 2
+        eq *= 1 + r
+        curve_alt.append((d, eq))
+
     out = {
         "window": "%s ~ %s" % (dates[0], dates[-1]),
         "lev": metrics(curves[1.3]),
         "nolev": metrics(curves[1.0]),
         "idx5050": metrics(curve_idx),
+        "alt450890": metrics(curve_alt),
+        "risk_consistent": metrics(curves["risk"]),
+        "chart_window": {
+            "window": "2021-01-04 ~ 2026-11-30",
+            "lev": chart_window_metrics(curves[1.3]),
+            "nolev": chart_window_metrics(curves[1.0]),
+            "idx5050": chart_window_metrics(curve_idx),
+            "alt450890": chart_window_metrics(curve_alt),
+        },
+        "chart_audit": CHART_AUDIT,
+        "chart_diff": chart_diff(CHART_BACKTEST, {
+            "lev": chart_window_metrics(curves[1.3]),
+            "nolev": chart_window_metrics(curves[1.0]),
+            "idx5050": chart_window_metrics(curve_idx),
+        }),
         "days": len(dates),
         "rule": "本机日度净值口径；含 5% 融资、1% 闲置利息；不含交易费用；指数代理=515080+515450 等权。",
+        "audit": (
+            "三条线逐条核对：杠杆线收益对得上（+131.1% vs +130.6%），但 MDD/Sharpe/仓位对不上；"
+            "无杠杆线收益就差 8.6pp（+104.4% vs +95.8%），MDD/Sharpe 同样被压扁；"
+            "50/50 线收益差 36.3pp（+112.0% vs +75.7%），只有它的风险指标最接近真实。"
+            "三条线的 MDD 都被压到约 0.5 倍、Sharpe 都被放大约 2 倍，"
+            "说明风险指标用了平滑净值或约 58% 的低仓口径，收益却按满仓日度复利，属混合口径。"
+        ),
     }
     if verbose:
-        for k, name in (("lev", "130% 杠杆"), ("nolev", "无杠杆"), ("idx5050", "50/50指数")):
+        for k, name in (("lev", "130% 杠杆"), ("nolev", "无杠杆"), ("idx5050", "50/50指数"), ("alt450890", "450/890 各半")):
             m = out[k]
             print("%-10s %+7.1f%%  年化 %5.2f%%  MDD %5.1f%%  Sharpe %.2f" % (
                 name, m.get("total", 0) * 100, m.get("ann", 0) * 100,
@@ -302,11 +450,13 @@ def replay(st, verbose=True):
     dates = [d for d in dates if d >= "2021-01-01"]
     st["positions"], st["trades"], st["equity_curve"] = [], [], []
     st["cash"] = START_CASH
+    if not dates:
+        return st
     for i, d in enumerate(dates):
         prices = {c: data[c][d] for c in CODES}
         if i:
             st["cash"] -= daily_carry(gross_of(st, prices), equity(st, prices))
-        rebalance(st, prices, d, "14:50", fee=0.0)
+        rebalance(st, prices, d, "14:50", fee=FEE)
         st["equity_curve"].append({"date": d, "equity": round(equity(st, prices), 2),
                                    "cash": round(st["cash"], 2),
                                    "gross": round(gross_of(st, prices), 4)})
@@ -316,7 +466,7 @@ def replay(st, verbose=True):
             p["last"] = data[p["code"]][last]
             p["last_chg"] = round((data[p["code"]][last] / data[p["code"]][prev] - 1) * 100, 2)
     st["trades"] = st["trades"][-300:]
-    st["rebal_date"] = today()
+    st["rebal_date"] = dates[-1]
     refresh_plan(st, {c: data[c][dates[-1]] for c in CODES})
     st["meta"]["backtest"]["local"] = metrics(
         [(x["date"], x["equity"]) for x in st["equity_curve"]])
@@ -354,42 +504,43 @@ def refresh_plan(st, prices=None, quotes=None):
 
 
 def in_session(now=None):
-    """A 股交易时段；非交易时段只刷行情、不计息、不再平衡。"""
-    now = now or datetime.now()
-    if now.weekday() >= 5:
-        return False
-    hm = now.strftime("%H:%M")
-    return ("09:15" <= hm <= "11:35") or ("12:55" <= hm <= "15:05")
+    return ex.in_session(now)
 
 
 def intraday(st):
-    date, hms = today(), time.strftime("%H:%M:%S")
-    quotes = fetch_quotes()
-    prices = {c: float(q["price"]) for c, q in quotes.items() if q.get("price")}
+    date, hms = now_ts().split()
+    codes = sorted(set(CODES) | {p["code"] for p in st["positions"]})
+    quotes = fetch_quotes(codes)
+    date, hms = now_ts().split()
+    latest = {c: q for c, q in quotes.items() if (q.get("quote_time") or "")[:10] == date}
+    prices = {c: q["price"] for c, q in latest.items() if q.get("price")}
     for p in st["positions"]:
-        px = prices.get(p["code"])
-        if px:
-            p["last"] = px
-            p["last_chg"] = (quotes.get(p["code"]) or {}).get("change")
-    n = 0
-    if not prices:
-        return equity(st)
+        if p["code"] in prices:
+            p["last"] = prices[p["code"]]
+            p["last_chg"] = latest[p["code"]].get("change")
+    refresh_plan(st, prices, latest)
+    if not in_session() or not all(ex.fresh_quote(quotes.get(c), date, hms) for c in codes):
+        return equity(st, prices)
     curve = st["equity_curve"]
-    # 每天首次巡检扣当日融资利息 / 闲置现金收益（按当前仓位）
     if not curve or curve[-1]["date"] != date:
         st["cash"] -= daily_carry(gross_of(st, prices), equity(st, prices))
-    if in_session() and hms[:5] >= REBAL_HM and st.get("rebal_date") != date:
-        n, g = rebalance(st, prices, date, hms)
-        st["rebal_date"] = date
-        log(st, "日度再平衡 %d 笔，仓位 %.0f%%" % (n, g * 100))
-    refresh_plan(st, prices, quotes)
+    if hms[:5] >= REBAL_HM and st.get("rebal_date") != date:
+        switched = migrate_strategy(st, prices, date, hms, quotes=quotes)
+        pool = [x.get("code") for x in st.get("meta", {}).get("pool", [])]
+        if switched:
+            st["rebal_date"] = date
+        elif pool == CODES:
+            trades, gross = rebalance(st, prices, date, hms, quotes=quotes)
+            st["rebal_date"] = date
+            log(st, "日度再平衡 %d 笔，仓位 %.0f%%" % (trades, gross * 100))
+        refresh_plan(st, prices, latest)
     eq = equity(st, prices)
-    pt = {"date": date, "equity": round(eq, 2), "cash": round(st["cash"], 2),
-          "gross": round(gross_of(st, prices), 4)}
+    point = {"date": date, "equity": round(eq, 2), "cash": round(st["cash"], 2),
+             "gross": round(gross_of(st, prices), 4)}
     if curve and curve[-1]["date"] == date:
-        curve[-1] = pt
+        curve[-1] = point
     else:
-        curve.append(pt)
+        curve.append(point)
     st["equity_curve"] = curve[-900:]
     return eq
 
@@ -407,7 +558,7 @@ def status(st):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="焚决 · 130% 杠杆红利三 ETF 组合")
+    ap = argparse.ArgumentParser(description="焚决 · 515450/512890 各半、无杠杆日度再平衡")
     ap.add_argument("--backtest", action="store_true")
     ap.add_argument("--init", action="store_true")
     ap.add_argument("--replay", action="store_true")
@@ -419,7 +570,7 @@ def main():
         st = new_state()
         print("新建账本:", STATE)
     # 巡检自愈：账本缺失/没有历史曲线时先回放，避免从今天起凭空建仓。
-    if args.intraday and len(st.get("equity_curve") or []) < 10:
+    if args.intraday and len(st.get("equity_curve") or []) < 10 and not (st.get("meta") or {}).get("no_autoreplay"):
         replay(st, verbose=False)
         print("账本无历史，已自动回放建账")
     if args.backtest:

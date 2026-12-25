@@ -153,6 +153,7 @@ def fetch_stock_fflow_history(code: str, days: int = 10) -> Optional[Dict]:
     main_nets = [x["main_net"] for x in items]
     out = {
         "dates": [x["date"] for x in items],
+        "items": items,
         "today": items[0],
         "main_net_5d": round(sum(main_nets[:5]), 2) if len(items) >= 2 else None,
         "main_net_10d": round(sum(main_nets[:10]), 2) if len(items) >= 2 else None,

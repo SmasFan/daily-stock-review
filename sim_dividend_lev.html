@@ -3,10 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>焚决 · 130% 杠杆红利组合</title>
+<title>焚决 · 红利低波 450/890 各半</title>
 <link rel="stylesheet" href="assets/css/common.css?v=4">
 <link rel="stylesheet" href="assets/css/smasfx.css?v=2">
 <script src="assets/js/common.js?v=4"></script>
+<script src="assets/js/pos-detail.js"></script>
 <script src="assets/js/smasfx-nav.js?v=3"></script>
 <script src="assets/js/echarts.min.js"></script>
 <style>
@@ -87,16 +88,16 @@ function posRows(){
   const ps=S.positions||[];
   if(!ps.length)return '<div class="note" style="padding:10px 0">当前空仓，等待再平衡建仓。</div>';
   const pl={};for(const p of S.plan||[])pl[p.code]=p;
-  return '<div class="tw"><table><thead><tr><th>标的</th><th>名称</th><th>持股</th><th>成本</th><th>现价</th><th>当日</th><th>浮盈</th><th>盈亏额</th><th>市值</th><th>占总权益</th><th>买入日</th></tr></thead><tbody>'+
+  return '<div class="tw"><table><thead><tr><th>标的</th><th>名称</th><th>持股</th><th>成本价</th><th>现价</th><th>当日</th><th>浮盈</th><th>盈亏额</th><th>市值</th><th>占总权益</th><th>买入日</th></tr></thead><tbody>'+
     ps.map(p=>{const g=(p.last/p.avg-1)*100, pv=p.shares*p.last, eq=eqOf();
-      return `<tr><td>${p.code}</td><td>${p.name}</td><td>${nf(p.shares,0)}</td><td>${nf(p.avg,3)}</td><td>${nf(p.last,3)}</td><td class="${cls(p.last_chg)}">${pct(p.last_chg)}</td><td class="${cls(g)}">${pct(g)}</td><td class="${cls(g)}">${(p.last-p.avg)*p.shares>=0?'+':'-'}¥${nf(Math.abs((p.last-p.avg)*p.shares),0)}</td><td>${money(pv)}</td><td>${nf(pv/eq*100,1)}%</td><td>${p.buy_date||'—'}</td></tr>`}).join('')+
+      return `<tr style="cursor:pointer" ${pdAttr(Object.assign({}, p, {pool:'焚决'}))}><td>${p.code}</td><td>${p.name}</td><td>${nf(p.shares,0)}</td><td>${nf(p.avg,3)}</td><td>${nf(p.last,3)}</td><td class="${cls(p.last_chg)}">${pct(p.last_chg)}</td><td class="${cls(g)}">${pct(g)}</td><td class="${cls(g)}">${(p.last-p.avg)*p.shares>=0?'+':'-'}¥${nf(Math.abs((p.last-p.avg)*p.shares),0)}</td><td>${money(pv)}</td><td>${nf(pv/eq*100,1)}%</td><td>${p.buy_date||'—'}</td></tr>`}).join('')+
     '</tbody></table></div>';
 }
 function planRows(){
   const ps=S.plan||[];
   if(!ps.length)return '<div class="note">暂无目标仓位数据。</div>';
   return '<div class="tw"><table><thead><tr><th>标的</th><th>名称</th><th>现价</th><th>当日</th><th>持股</th><th>目标股数</th><th>差额</th><th>目标市值</th><th>目标占比</th><th>状态</th></tr></thead><tbody>'+
-    ps.map(p=>`<tr><td>${p.code}</td><td>${p.name}</td><td>${nf(p.last,3)}</td><td class="${cls(p.chg)}">${pct(p.chg)}</td><td>${nf(p.shares,0)}</td><td>${nf(p.target_shares,0)}</td><td class="${p.delta>0?'pcl':(p.delta<0?'ncl':'')}">${p.delta>0?'+':''}${nf(p.delta,0)}</td><td>${money(p.target_value)}</td><td>43.3%</td><td><span class="badge ${p.status}">${p.status==='full'?'已到位':'待调仓'}</span></td></tr>`).join('')+
+    ps.map(p=>`<tr><td>${p.code}</td><td>${p.name}</td><td>${nf(p.last,3)}</td><td class="${cls(p.chg)}">${pct(p.chg)}</td><td>${nf(p.shares,0)}</td><td>${nf(p.target_shares,0)}</td><td class="${p.delta>0?'pcl':(p.delta<0?'ncl':'')}">${p.delta>0?'+':''}${nf(p.delta,0)}</td><td>${money(p.target_value)}</td><td>50%</td><td><span class="badge ${p.status}">${p.status==='full'?'已到位':'待调仓'}</span></td></tr>`).join('')+
     '</tbody></table></div>';
 }
 function tradeRows(){
@@ -110,15 +111,26 @@ function btRow(name,r,hi){
   if(!r)return '';
   return `<tr${hi?' style="background:#fffdf5"':''}><td style="text-align:left">${name}</td><td class="pcl">${pct((r.total||0)*100,1)}</td><td>${pct((r.ann||0)*100,2)}</td><td class="ncl">${nf((r.mdd||0)*100,1)}%</td><td>${nf(r.sharpe,2)}</td></tr>`;
 }
+function diffRow(name,k,d){
+  const c=d&&d[k]||{};
+  const cell=(v,dp,unit)=>`<td>${(v||0)>0?'+':''}${nf(v,dp)}${unit||''}</td>`;
+  return `<tr><td style="text-align:left">${name}</td>${cell(c.total,1,'pp')}${cell(c.ann,1,'pp')}${cell(c.mdd,1,'pp')}${cell(c.sharpe,2,'')}</tr>`;
+}
 function backtestBlock(){
-  const b=S.meta.backtest||{}, c=b.chart||{}, l=b.local||{};
+  const b=S.meta.backtest||{}, c=b.chart||{}, l=b.local||{}, w=l.chart_window||{}, a=l.chart_audit||{}, df=l.chart_diff||{};
   return `<div class="tw"><table><thead><tr><th>口径</th><th>累计</th><th>年化</th><th>最大回撤</th><th>Sharpe</th></tr></thead><tbody>
     <tr><td colspan="5" style="text-align:left;color:#8a929e;font-size:11px;background:#fafbfc">回测图口径 · ${c.window||''}</td></tr>
     ${btRow('130% 杠杆组合',c.lev,true)}${btRow('无杠杆组合',c.nolev)}${btRow('中证红利+红利低波50 50/50',c.idx5050)}
     <tr><td colspan="5" style="text-align:left;color:#8a929e;font-size:11px;background:#fafbfc">本机复刻 · ${l.window||''}（${l.days||0} 个交易日）</td></tr>
-    ${btRow('130% 杠杆组合',l.lev,true)}${btRow('无杠杆组合',l.nolev)}${btRow('50/50 ETF 等权代理',l.idx5050)}
+    ${btRow('130% 杠杆组合',l.lev,true)}${btRow('无杠杆组合',l.nolev)}${btRow('50/50 ETF 等权代理',l.idx5050)}${btRow('最稳备选 515450+512890 各半',l.alt450890)}${btRow('按图真实风险口径（约58%仓）',l.risk_consistent)}
+    <tr><td colspan="5" style="text-align:left;color:#8a929e;font-size:11px;background:#fafbfc">图 − 本机 差值（截至 2026-11-30，正=图更高）</td></tr>
+    ${diffRow('130% 杠杆组合','lev',df)}${diffRow('无杠杆组合','nolev',df)}${diffRow('50/50 指数','idx5050',df)}
     </tbody></table></div>
-    <div class="note" style="margin-top:8px">图口径超额 +${nf(c.excess_pp,1)}pp、年化超额 +${nf(c.excess_ann_pp,2)}pp；图平均总仓位 ${nf((c.avg_gross||0)*100,0)}%、期末 ${nf((c.end_gross||0)*100,0)}%。本机收益与图基本一致，但 <b>MDD 明显更深</b>（${nf((l.lev?.mdd||0)*100,1)}% vs 图 ${nf((c.lev?.mdd||0)*100,1)}%）：图里应有未披露的降仓/择时细节，或回撤按月度采样；Sharpe 图 1.45 与日度口径 ${nf(l.lev?.sharpe,2)} 也不同源。以本机日度口径为准做风险预期。</div>`;
+    <div class="note" style="margin-top:8px"><b>三条线逐条核对（截到 2026-11-30）：</b><br>
+    <b>① 130% 杠杆</b> ${a.lev?.total||''}；${a.lev?.risk||''}；${a.lev?.gross||''}。<br>
+    <b>② 无杠杆</b> ${a.nolev?.total||''}；${a.nolev?.risk||''}。<br>
+    <b>③ 50/50 指数</b> ${a.idx5050?.total||''}；${a.idx5050?.risk||''}。<br>
+    <b>结论：</b>${a.cross||''}</div>`;
 }
 function render(){
   const eq=eqOf(), cum=(eq/S.meta.start_cash-1)*100, tr=todayRet(), g=grossPct();
@@ -136,8 +148,8 @@ function render(){
     <div><div class="lab">当前持股</div><div class="big">${(S.positions||[]).length}<small>只</small></div><div class="holds">${holds||'<span class="chip">空仓</span>'}</div></div>
   </div>
 
-  <div class="sec" data-nav="当前持仓"><div class="sec-t">当前持仓 <span class="hint">三只 ETF 各 1/3 · 单只目标 43.3% 总权益 · 日度再平衡</span></div>${posRows()}</div>
-  <div class="sec" data-nav="目标仓位"><div class="sec-t">目标仓位 <span class="hint">权益 × 130% ÷ 3；14:50 后按此调仓</span></div>${planRows()}</div>
+  <div class="sec" data-nav="当前持仓"><div class="sec-t">当前持仓 <span class="hint">515450 / 512890 各 50% · 无杠杆 · 日度再平衡</span></div>${posRows()}</div>
+  <div class="sec" data-nav="目标仓位"><div class="sec-t">目标仓位 <span class="hint">权益 × 100% ÷ 2；14:50 后按此调仓</span></div>${planRows()}</div>
 
   <div class="kpis">
     <div class="kpi"><div class="k">最大回撤</div><div class="v">${nf(mdd(),2)}%</div></div>
@@ -152,9 +164,9 @@ function render(){
   <details class="fold" data-nav="回测对比" open><summary>回测对比 · 图口径 vs 本机复刻</summary><div class="fold-body">${backtestBlock()}</div></details>
   <details class="fold" data-nav="策略规则"><summary>策略规则 · 运行说明</summary><div class="fold-body">
     <div class="rule">
-      <div><b>标的</b>515080 中证红利ETF招商 / 515450 红利低波50ETF南方 / 512890 红利低波ETF华泰柏瑞，各 1/3</div>
-      <div><b>仓位</b>组合总仓位 130%，单只目标 43.3%（130%÷3）；仓位 &gt;100% 的部分按 ${nf((S.meta.fin_rate||0)*100,0)}% 年化计融资利息</div>
-      <div><b>再平衡</b>每个交易日 ${S.meta.rebal_hm||'14:50'} 按「权益×130%÷3」把三只调回目标，尾盘执行避开开盘动量</div>
+      <div><b>标的</b>515450 红利低波50ETF南方 / 512890 红利低波ETF华泰柏瑞，各 50%</div>
+      <div><b>仓位</b>组合总仓位 100%，单只目标 50%，不使用融资</div>
+      <div><b>再平衡</b>每个交易日 ${S.meta.rebal_hm||'14:50'} 按「权益×50%」把两只调回目标，尾盘执行避开开盘动量</div>
       <div><b>现金</b>闲置现金按 ${nf((S.meta.cash_rate||0)*100,0)}% 年化计收益；回测不计费用，模拟盘按单边 0.08% 计</div>
     </div>
     <div class="note" style="margin-top:10px">${S.meta.note||''}<br>
@@ -162,7 +174,7 @@ function render(){
   </div></details>
   <details class="fold" data-nav="成交流水"><summary>成交流水 · 最近 60 笔</summary><div class="fold-body">${tradeRows()}</div></details>
   <details class="fold" data-nav="运行日志"><summary>运行日志</summary><div class="fold-body"><div class="note">${(S.log||[]).slice(-40).reverse().map(x=>x.ts+' '+x.msg).join('<br>')||'暂无日志'}</div></div></details>
-  <div class="note" style="text-align:center;margin-top:16px">历史回测不代表未来收益 · 带杠杆的模拟盘波动更大，仅用于策略验证，不构成投资建议</div>`;
+  <div class="note" style="text-align:center;margin-top:16px">历史回测不代表未来收益 · 模拟盘仅用于策略验证，不构成投资建议</div>`;
   drawChart();
 }
 function drawChart(){
@@ -177,7 +189,7 @@ function drawChart(){
       lineStyle:{width:1.6,color:'#b8860b'},areaStyle:{color:'rgba(184,134,11,.07)'}}]});
 }
 async function init(){
-  $('#app').innerHTML=RV.ui.header('焚决','三只红利 ETF 各 1/3 · 总仓位 130% · 每日 14:50 再平衡','divsim','');
+  $('#app').innerHTML=RV.ui.header('焚决','515450 / 512890 各 50% · 无杠杆 · 每日 14:50 再平衡','divsim','');
   RV.ui.initSidebar?.();
   await load();
   setInterval(load,60000);

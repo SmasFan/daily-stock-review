@@ -51,9 +51,9 @@ class TestLotShares(unittest.TestCase):
         self.assertEqual(S.lot_shares(1.5, 5555.0, cash=100000.0) % 100, 0)
         self.assertGreater(S.lot_shares(1.5, 5555.0, cash=100000.0), 0)
 
-    def test_high_price_buys_one_lot_when_cash_enough(self):
+    def test_high_price_does_not_exceed_tranche(self):
         # 美的 89.6 元：每档预算 5555 买不到 1 手，但现金够 → 买 100 股
-        self.assertEqual(S.lot_shares(89.6, 5555.0, cash=100000.0), 100)
+        self.assertEqual(S.lot_shares(89.6, 5555.0, cash=100000.0), 0)
 
     def test_high_price_no_cash(self):
         self.assertEqual(S.lot_shares(89.6, 5555.0, cash=1000.0), 0)
@@ -208,9 +208,9 @@ class TestIntradaySession(unittest.TestCase):
     def test_weekday_boundaries(self):
         from datetime import datetime
         # 2026-11-11 是周三
-        for h, m, want in [(9, 14, False), (9, 15, True), (11, 35, True),
-                           (11, 36, False), (12, 54, False), (12, 55, True),
-                           (15, 5, True), (15, 6, False)]:
+        for h, m, want in [(9, 29, False), (9, 30, True), (11, 30, True),
+                           (11, 31, False), (12, 59, False), (13, 0, True),
+                           (15, 0, True), (15, 1, False)]:
             with self.subTest(hm="%02d:%02d" % (h, m)):
                 self.assertEqual(S.in_session(datetime(2026, 11, 11, h, m)), want)
 
@@ -249,27 +249,22 @@ class TestExpandWeights(unittest.TestCase):
     def test_unit_budget(self):
         core = S.unit_budget("600900")
         ext = S.unit_budget("601988")
-        self.assertAlmostEqual(core, S.RULE["start_cash"] / 6, places=2)
+        self.assertAlmostEqual(core, S.RULE["start_cash"] / S.WSUM, places=2)
         self.assertAlmostEqual(ext, S.RULE["start_cash"] * 0.5 / S.WSUM, places=2)
-        self.assertLess(ext, core / 2)
+        self.assertAlmostEqual(ext, core / 2)
+        self.assertAlmostEqual(sum(S.unit_budget(code) for code in S.CODES), S.RULE["start_cash"])
         self.assertIn("515450", S.WEIGHTS)
 
     def test_buy_lot_ext_uses_half_budget(self):
         a, b = S.new_state(), S.new_state()
-        S.buy_lot(a, "600900", 25.0, "2026-11-12", "10:00")
-        S.buy_lot(b, "601988", 7.0, "2026-11-12", "10:00")
-        pa = a["positions"][0]
-        pb = b["positions"][0]
-        ca, cb = pa["shares"] * 25.0, pb["shares"] * 7.0
-        # 整手取整后不超过每档预算，且最多差一手
-        self.assertLessEqual(ca, S.unit_budget("600900") / 3)
-        self.assertGreater(ca, S.unit_budget("600900") / 3 - 25.0 * 100)
-        self.assertLessEqual(cb, S.unit_budget("601988") / 3)
-        self.assertGreater(cb, S.unit_budget("601988") / 3 - 7.0 * 100)
-        self.assertEqual(pa["shares"] % 100, 0)
-        self.assertEqual(pb["shares"] % 100, 0)
-        self.assertLess(cb, ca)
-        self.assertEqual((pa["lots"], pb["lots"]), (1, 1))
+        self.assertEqual(S.buy_lot(a, "600900", 25.0, "2026-11-12", "10:00"), 0)
+        self.assertEqual(S.buy_lot(b, "601988", 7.0, "2026-11-12", "10:00"), 0)
+        for st, code in ((a, "600900"), (b, "601988")):
+            shares = S.buy_lot(st, code, 2.0, "2026-11-12", "10:00")
+            self.assertGreater(shares, 0)
+            self.assertEqual(shares % 100, 0)
+            self.assertLessEqual(st["trades"][0]["amount"], S.unit_budget(code) / S.RULE["maxl"])
+        self.assertLess(b["trades"][0]["shares"], a["trades"][0]["shares"])
 
     def test_new_state_meta_carries_weights(self):
         st = S.new_state()

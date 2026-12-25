@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>实时模拟盘 · 四账户盘中触发</title>
+<title>实时模拟盘 · 全池五策略盘中触发</title>
 <link rel="stylesheet" href="assets/css/common.css?v=4">
 <link rel="stylesheet" href="assets/css/smasfx.css?v=2">
 <script src="assets/js/echarts.min.js"></script>
@@ -151,6 +151,7 @@
   <div id="content" style="display:none"></div>
 </div>
 <script src="assets/js/common.js?v=4"></script>
+<script src="assets/js/pos-detail.js"></script>
 <script src="assets/js/smasfx-nav.js?v=3"></script>
 <script src="assets/js/rvui.js?v=2"></script>
 <script src="assets/js/stockchart.js?v=3"></script>
@@ -233,12 +234,13 @@
   }
   window.llmCell = llmCell;
   function mixBook() { return book().mix || {}; }
+  function startOf(key) { return Number((acct(key) || {}).start_cash) || 20000; }
   function eqOf(key) {
     // 账户净值 = 现金 + Σ持仓×现价（盘中用巡检 last，盘后用 last_close）
-    // 合并·共识为真实账户（独立 5 万），与三子账户同口径；曲线取不到时回落现金
+    // 合并·共识为真实账户（独立 2 万），与三子账户同口径；曲线取不到时回落现金
     const a = acct(key);
-    if (!a) { const c = mixBook().equity_curve; return c.length ? c[c.length - 1].equity : 50000; }
-    if (key === 'mix' && !(a.positions || []).length && !a.cash) { const c = mixBook().equity_curve; return c.length ? c[c.length - 1].equity : 50000; }
+    if (!a) { const c = mixBook().equity_curve; return c.length ? c[c.length - 1].equity : 20000; }
+    if (key === 'mix' && !(a.positions || []).length && !a.cash) { const c = mixBook().equity_curve; return c.length ? c[c.length - 1].equity : 20000; }
     const holdEq = a.positions.reduce((x, p) => x + p.shares * (p.last != null ? p.last : p.last_close != null ? p.last_close : p.cost), 0);
     return a.cash + holdEq;
   }
@@ -246,21 +248,21 @@
     const acc = acct(key);
     const base = (acc && acc.equity_curve) || mixBook().equity_curve || [];
     const lastEq = eqOf(key);
-    if (!acc) return base.length ? (base[base.length - 1].equity / 50000 - 1) * 100 : 0;
+    if (!acc) return base.length ? (base[base.length - 1].equity / startOf(key) - 1) * 100 : 0;
     const prev = base.length ? base[base.length - 2] || base[base.length - 1] : null;
-    // 当日收益 = (当前净值 / 上个已结算净值 - 1)；无历史则对起始 5 万
-    const ref = prev ? prev.equity : 50000;
+    // 当日收益 = (当前净值 / 上个已结算净值 - 1)；无历史则对起始本金
+    const ref = prev ? prev.equity : startOf(key);
     return (lastEq / ref - 1) * 100;
   }
 
-  /* 今日速览：合计净值/今日收益/持仓浮盈 + 当前持股 chips + 四账户收益 */
+  /* 今日速览：合计净值/今日收益/持仓浮盈 + 当前持股 chips + 五账户收益 */
   function todayBar() {
     const keys = ORDER;
     const eqs = keys.map(k => eqOf(k));
     const refs = keys.map(k => {
       const a = acct(k);
       const b = (a && a.equity_curve) || mixBook().equity_curve || [];
-      if (!b.length) return 50000;
+      if (!b.length) return startOf(k);
       return (b.length >= 2 ? b[b.length - 2] : b[b.length - 1]).equity;
     });
     const sumEq = eqs.reduce((x, v) => x + v, 0);
@@ -293,7 +295,7 @@
     const nSell = todayTrades.filter(t => t.action === 'sell').length;
     const asof = (S.meta && S.meta.created) || '';
     return `<div class="th-mini" data-nav="今日合计" data-nav-icon="gauge-high">
-      <div class="m"><span>四账户合计</span><b>¥${fmt(sumEq)}</b></div>
+      <div class="m"><span>五账户合计</span><b>¥${fmt(sumEq)}</b></div>
       <div class="m"><span>今日收益</span><b class="${pcl(todayRet)}">${RV.fmt.pct(todayRet)}</b><span>${todayRef >= 0 ? '+' : ''}¥${fmt(todayRef)}</span></div>
       <div class="m"><span>持仓浮盈</span><b class="${pcl(floatPnl)}">${floatPnl >= 0 ? '+' : ''}¥${fmt(floatPnl)}</b></div>
       <div class="m"><span>最近成交</span><b>${todayTrades.length} 笔</b><span>${lastDate || '--'} 买${nBuy}/卖${nSell}</span></div>
@@ -302,7 +304,7 @@
     </div>`;
   }
 
-  /* 首屏：四个策略的当前持仓明细，一屏看完，不用点卡片也不用滚 */
+  /* 首屏：五个策略的当前持仓明细，一屏看完，不用点卡片也不用滚 */
   function holdingsOverview() {
     const rows = [];
     let float = 0, mv = 0;
@@ -318,7 +320,7 @@
     });
     const body = rows.length ? rows.map(r => {
       const p = r.p;
-      return `<tr>
+      return `<tr style="cursor:pointer" ${pdAttr(Object.assign({}, p, {pool: META[r.k].label}))}>
         <td><span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${META[r.k].badge};margin-right:5px"></span>${META[r.k].label}</td>
         <td class="sname" style="font-weight:700;color:var(--accent);cursor:pointer" onclick="window.__stock('${p.code}')">${p.name}</td>
         <td>${p.shares}股</td><td>${fmt(p.cost)}</td>
@@ -330,7 +332,7 @@
         <td class="neutral">${p.buy_date || '--'}</td>
         <td>${p.stop_atr ? '<span class="down">' + fmt(p.stop_atr) + '</span>' : '--'} / ${p.tp ? '<span class="up">' + fmt(p.tp) + '</span>' : '--'}</td>
       </tr>`;
-    }).join('') : '<tr><td colspan="11" class="neutral" style="padding:10px">四账户均空仓 · 等回踩触发</td></tr>';
+    }).join('') : '<tr><td colspan="11" class="neutral" style="padding:10px">五账户均空仓 · 等回踩触发</td></tr>';
     return `<div class="hov" data-nav="各策略持仓" data-nav-icon="briefcase">
       <div class="hov-t"><span style="color:var(--accent)">${RV.ui.icon('briefcase')}</span>各策略当前持仓
         <span class="sec-chip">${rows.length} 笔 · ${ORDER.length} 个账户</span>
@@ -339,12 +341,12 @@
         <span class="hint">点股票看K线 · 点上方卡片切单策略详情</span>
       </div>
       <div style="overflow-x:auto"><table class="data-table hov-tb"><thead><tr>
-        <th>策略</th><th>股票</th><th>持股</th><th>成本</th><th>现价</th><th>当日</th><th>浮盈</th><th>盈亏额</th><th>市值</th><th>买入</th><th>止损/止盈</th>
+        <th>策略</th><th>股票</th><th>持股</th><th>成本价</th><th>现价</th><th>当日</th><th>浮盈</th><th>盈亏额</th><th>市值</th><th>买入</th><th>止损/止盈</th>
       </tr></thead><tbody>${body}</tbody></table></div>
     </div>`;
   }
 
-  /* 首屏：四账户待触发买点，买什么/回踩到哪/闸门一眼看完 */
+  /* 首屏：五账户待触发买点，买什么/回踩到哪/闸门一眼看完 */
   function waitOverview() {
     const rows = [];
     ORDER.forEach(k => {
@@ -410,11 +412,11 @@
       <details class="fold" data-nav="操作逻辑" data-nav-icon="magnifying-glass-chart">
         <summary>${RV.ui.icon('magnifying-glass-chart')} 操作逻辑 · 分析点 <span class="fold-hint">点击展开</span></summary>
         <div class="fold-body"><div style="font-size:12px;line-height:1.9">
-          <div>· <b>全池：</b>全部自选股 + 自选ETF前5成分股拆入，每日复盘动态扩容；<b>宏观闸门</b>控制开仓。三个策略各持独立 5万账户，互不共享资金/计划/持仓，盘中同步触发成交。页顶还可切到「一周冲刺」盘（独立账本）。</div>
+          <div>· <b>全池：</b>全部自选股 + 自选ETF前5成分股拆入，每日复盘动态扩容；<b>宏观闸门</b>控制开仓。全池 5 个账户（激进/稳健/严守纪律/红利/合并·共识）各 2 万起点，互不共享资金/计划/持仓，盘中同步触发成交。页顶还可切到「一周冲刺」盘（独立 2 万账本）。</div>
           <div>· <b>选股差异化(v3.2)：</b>三策略同一池但<b>评分标准不同</b>——激进=收益优先（60日动量/放量，避翻倍高位与主力出逃）；稳健=胜率优先（温和动量+回踩到位+主力净流入+不过热）；严守=最保守（深回踩企稳+主力不撤才买，RSI/乖离/弱趋势重罚）。各自按“复盘分+策略偏好”排序取 top8。</div>
           <div>· <b>何时买：</b>现价回踩到计划买点才触发；高开冲高 &gt;3% 不追</div>
           <div>· <b>何时卖：</b>破 ATR/保本止损、到止盈价、峰值回落8%（曾+8%以上，激进账户）</div>
-          <div>· <b>风控：</b>大盘空头/普涨过热日不加新仓；每账户独立 5万、100股整倍数</div>
+          <div>· <b>风控：</b>大盘空头/普涨过热日不加新仓；每账户独立 2 万、100股整倍数</div>
           <div>· <b>留证：</b>每笔 时分秒/价格/涨跌/理由/所属策略</div>
         </div></div>
       </details>
@@ -453,8 +455,9 @@
   }
 
   /* ============ 一周冲刺盘（🚀 tab） ============ */
+  function sprintStart() { return Number(SP && SP.meta && SP.meta.start_cash) || 20000; }
   function sprintEq() {
-    if (!SP) return 50000;
+    if (!SP) return 20000;
     const ps = SP.positions || [];
     return (SP.cash || 0) + ps.reduce((x, p) => x + p.shares * (p.last != null ? p.last : p.cost), 0);
   }
@@ -465,8 +468,8 @@
     const holds = noData ? [] : (SP.positions || []);
     const trades = noData ? [] : (SP.trades || []);
     const curve = noData ? [] : (SP.equity_curve || []);
-    const eq = noData ? 50000 : sprintEq();
-    const ret = (eq / 50000 - 1) * 100;
+    const eq = noData ? 20000 : sprintEq();
+    const ret = (eq / sprintStart() - 1) * 100;
     const heldV = holds.reduce((x, p) => x + p.shares * p.cost, 0);
     const rule = noData ? {} : (SP.meta && SP.meta.rule) || {};
     const logs = noData ? [] : (SP.log || []).slice(-6).reverse();
@@ -481,7 +484,7 @@
       <div class="sec" style="background:linear-gradient(90deg,#0f172a,var(--surface));border-left:4px solid #f59e0b" data-nav="冲刺概览" data-nav-icon="rocket">
         <div class="sec-title" style="color:#fff"><span class="ti">${RV.ui.icon('rocket')}</span>🚀 一周冲刺 · AI 主动选股重仓 <span class="sec-chip" style="background:#f59e0b;color:#111">目标周 +10%</span></div>
         <div class="kpis" style="margin-top:8px">
-          <div class="kpi"><div class="k-label">当前净值</div><div class="k-val ${pcl(ret)}">¥${fmt(eq)}</div><div class="k-sub">${RV.fmt.pct(ret)} (5万起步)</div></div>
+          <div class="kpi"><div class="k-label">当前净值</div><div class="k-val ${pcl(ret)}">¥${fmt(eq)}</div><div class="k-sub">${RV.fmt.pct(ret)} (2万起步)</div></div>
           <div class="kpi"><div class="k-label">现金</div><div class="k-val">¥${fmt(cash)}</div><div class="k-sub">${(cash / eq * 100).toFixed(0)}% 空仓</div></div>
           <div class="kpi"><div class="k-label">持仓市值</div><div class="k-val">¥${fmt(heldV)}</div><div class="k-sub">${holds.length}/${rule.max_pos || 2} 只</div></div>
           <div class="kpi"><div class="k-label">成交</div><div class="k-val">${trades.length}笔</div><div class="k-sub">已实现 ${RV.fmt.pct(trades.filter(t=>t.action==='sell').reduce((x,t)=>x+(t.pnl||0),0))}</div></div>
@@ -494,8 +497,8 @@
       </div>
       <div class="sec" data-nav="持仓" data-nav-icon="briefcase">
         <div class="sec-title"><span class="ti">${RV.ui.icon('briefcase')}</span>当前持仓</div>
-        ${holds.length ? `<div style="overflow-x:auto"><table class="data-table card-table"><thead><tr><th>股票</th><th>成本</th><th>现价</th><th>收益</th><th>金额</th><th>股数</th><th>峰值</th><th>止损</th><th>买入</th></tr></thead><tbody>
-          ${holds.map(p => { const pxv = p.last != null ? p.last : p.last_close != null ? p.last_close : p.cost; const pnl = (pxv / p.cost - 1) * 100; const mv = p.shares * pxv; return `<tr><td class="sname" style="font-weight:700;color:#f59e0b;cursor:pointer" onclick="window.__stock('${p.code}')">${p.name || p.code}</td><td>${fmt(p.cost)}</td><td class="${pcl(pnl)}">${fmt(pxv)}</td><td class="${pcl(pnl)}">${RV.fmt.pct(pnl)}</td><td>¥${fmt(mv)}</td><td>${p.shares}</td><td>${fmt(p.peak)}</td><td><span class="down">${fmt(p.stop)}</span></td><td>${(p.buy_time||'').slice(0,16)}</td></tr>`; }).join('')}
+        ${holds.length ? `<div style="overflow-x:auto"><table class="data-table card-table"><thead><tr><th>股票</th><th>成本价</th><th>现价</th><th>收益</th><th>金额</th><th>股数</th><th>峰值</th><th>止损</th><th>买入</th></tr></thead><tbody>
+          ${holds.map(p => { const pxv = p.last != null ? p.last : p.last_close != null ? p.last_close : p.cost; const pnl = (pxv / p.cost - 1) * 100; const mv = p.shares * pxv; return `<tr style="cursor:pointer" ${pdAttr(p)}><td class="sname" style="font-weight:700;color:#f59e0b;cursor:pointer" onclick="window.__stock('${p.code}')">${p.name || p.code}</td><td>${fmt(p.cost)}</td><td class="${pcl(pnl)}">${fmt(pxv)}</td><td class="${pcl(pnl)}">${RV.fmt.pct(pnl)}</td><td>¥${fmt(mv)}</td><td>${p.shares}</td><td>${fmt(p.peak)}</td><td><span class="down">${fmt(p.stop)}</span></td><td>${(p.buy_time||'').slice(0,16)}</td></tr>`; }).join('')}
         </tbody></table></div>` : '<div class="neutral" style="padding:8px">空仓 · AI 等待入场机会</div>'}
       </div>
       <div class="sec" data-nav="成交流水" data-nav-icon="receipt">
@@ -793,7 +796,7 @@
       const env = mkt.label ? `${mkt.label}${port.regime === 'broken' ? '·熔断' : (port.regime === 'drawdown' ? '·降仓' : '')}` : '';
       sub = `持${a.positions.length} · 待触发${wait} · 已${a.trades.length}笔` + (env ? ' · ' + env : '');
     }
-    const cum = (val / 50000 - 1) * 100;
+    const cum = (val / startOf(key) - 1) * 100;
     const holds = (acct(key) && acct(key).positions) || [];
     const chips = holds.length ? holds.map(p => {
       const px = p.last != null ? p.last : (p.last_close != null ? p.last_close : p.cost);
@@ -839,9 +842,9 @@
     const realized = trades.filter(t => t.action === 'sell').reduce((x, t) => x + (t.pnl || 0), 0);
     document.getElementById('detail').innerHTML = `
       <div class="kpis" data-nav="${m.label}概览" data-nav-icon="${m.icon}">
-        <div class="kpi"><div class="k-label">净值</div><div class="k-val">¥${fmt(eqOf(key))}</div><div class="k-sub">起始5万 · ${RV.fmt.pct(retOf(key))}</div></div>
+        <div class="kpi"><div class="k-label">净值</div><div class="k-val">¥${fmt(eqOf(key))}</div><div class="k-sub">起始${(startOf(key) / 10000).toFixed(0)}万 · ${RV.fmt.pct(retOf(key))}</div></div>
         <div class="kpi"><div class="k-label">现金</div><div class="k-val">¥${fmt(a.cash)}</div><div class="k-sub">${(a.cash / Math.max(eqOf(key), 1) * 100).toFixed(0)}% 仓</div></div>
-        <div class="kpi"><div class="k-label">持仓</div><div class="k-val">${holds.length}/${m.label === '严守纪律' ? 4 : 5}</div><div class="k-sub">${holds.map(p => p.name).join('、') || '空仓'}</div></div>
+        <div class="kpi"><div class="k-label">持仓</div><div class="k-val">${holds.length}/${key === 'dividend' ? 10 : (m.label === '严守纪律' ? 4 : 5)}</div><div class="k-sub">${holds.map(p => p.name).join('、') || '空仓'}</div></div>
         <div class="kpi"><div class="k-label">待触发</div><div class="k-val">${waitPlan.length}</div><div class="k-sub">现价回踩即买</div></div>
         <div class="kpi"><div class="k-label">成交</div><div class="k-val">${trades.length}笔</div><div class="k-sub">已实现 ${realized > 0 ? '+' : ''}¥${fmt(realized)}</div></div>
         <div class="kpi"><div class="k-label">净值曲线点</div><div class="k-val">${a.equity_curve.length}日</div><div class="k-sub">点击曲线看当日成交</div></div>
@@ -849,8 +852,8 @@
       <div class="chart-row">
         <div class="sec" data-nav="持仓" data-nav-icon="briefcase">
           <div class="sec-title"><span class="ti">${RV.ui.icon('briefcase')}</span>当前持仓</div>
-          ${holds.length ? `<div style="overflow-x:auto"><table class="data-table card-table"><thead><tr><th>股票</th><th>成本</th><th>现价</th><th>当日</th><th>收益</th><th>金额</th><th>买入</th><th>止损/止盈</th></tr></thead><tbody>
-            ${holds.map(p => { const pxv = p.last != null ? p.last : p.last_close != null ? p.last_close : p.cost; const pnl = (pxv / p.cost - 1) * 100; const mv = p.shares * pxv; const pcTxt = p.prev_close ? `昨收 ${p.prev_close}` : ''; return `<tr><td class="sname" style="font-weight:700;color:var(--accent);cursor:pointer" onclick="window.__stock('${p.code}')">${p.name}</td><td>${fmt(p.cost)}</td><td class="${p.last_chg != null ? pcl(p.last_chg) : 'neutral'}" title="${pcTxt}${p.last_ts ? ' · ' + p.last_ts : ''}">${fmt(pxv)}</td><td class="${p.last_chg != null ? pcl(p.last_chg) : 'neutral'}">${p.last_chg != null ? RV.fmt.pct(p.last_chg) : '--'}</td><td class="${pcl(pnl)}">${RV.fmt.pct(pnl)}</td><td>¥${fmt(mv)}</td><td>${p.buy_date} ${p.buy_time || ''}</td><td>${p.stop_atr ? '<span class="down">' + fmt(p.stop_atr) + '</span>' : '--'} / ${p.tp ? '<span class="up">' + fmt(p.tp) + '</span>' : '--'}</td></tr>`; }).join('')}
+          ${holds.length ? `<div style="overflow-x:auto"><table class="data-table card-table"><thead><tr><th>股票</th><th>成本价</th><th>现价</th><th>当日</th><th>收益</th><th>金额</th><th>买入</th><th>止损/止盈</th></tr></thead><tbody>
+            ${holds.map(p => { const pxv = p.last != null ? p.last : p.last_close != null ? p.last_close : p.cost; const pnl = (pxv / p.cost - 1) * 100; const mv = p.shares * pxv; const pcTxt = p.prev_close ? `昨收 ${p.prev_close}` : ''; return `<tr style="cursor:pointer" ${pdAttr(p)}><td class="sname" style="font-weight:700;color:var(--accent);cursor:pointer" onclick="window.__stock('${p.code}')">${p.name}</td><td>${fmt(p.cost)}</td><td class="${p.last_chg != null ? pcl(p.last_chg) : 'neutral'}" title="${pcTxt}${p.last_ts ? ' · ' + p.last_ts : ''}">${fmt(pxv)}</td><td class="${p.last_chg != null ? pcl(p.last_chg) : 'neutral'}">${p.last_chg != null ? RV.fmt.pct(p.last_chg) : '--'}</td><td class="${pcl(pnl)}">${RV.fmt.pct(pnl)}</td><td>¥${fmt(mv)}</td><td>${p.buy_date} ${p.buy_time || ''}</td><td>${p.stop_atr ? '<span class="down">' + fmt(p.stop_atr) + '</span>' : '--'} / ${p.tp ? '<span class="up">' + fmt(p.tp) + '</span>' : '--'}</td></tr>`; }).join('')}
           </tbody></table></div>` : '<div class="neutral" style="padding:8px">空仓 · 等回踩</div>'}
         </div>
         <div class="sec" data-nav="待触发" data-nav-icon="crosshairs">
@@ -884,7 +887,7 @@
     RVX.enableCardTables('#detail');
   }
 
-  /* 合并·共识账户（A 方案）：真账户，独立 5 万，不自建信号，而是汇总三子策略计划——
+  /* 合并·共识账户（A 方案）：真账户，独立 2 万，不自建信号，而是汇总三子策略计划——
      入场取最浅回踩线（任一策略触发即接），仓位按共识数（1→8% / 2→13% / 3→20%），
      止损取最严（最高）、止盈取最先到（最低），任一子策略闸门 block 则不开新仓。 */
   function consensusChip(n) {
@@ -903,7 +906,7 @@
 
     document.getElementById('detail').innerHTML = `
       <div class="kpis" data-nav="合并概览" data-nav-icon="layer-group">
-        <div class="kpi"><div class="k-label">净值</div><div class="k-val">¥${fmt(eqOf('mix'))}</div><div class="k-sub">独立5万 · ${RV.fmt.pct(retOf('mix'))}</div></div>
+        <div class="kpi"><div class="k-label">净值</div><div class="k-val">¥${fmt(eqOf('mix'))}</div><div class="k-sub">独立2万 · ${RV.fmt.pct(retOf('mix'))}</div></div>
         <div class="kpi"><div class="k-label">现金</div><div class="k-val">¥${fmt(mx.cash)}</div><div class="k-sub">${(mx.cash / Math.max(eqOf('mix'), 1) * 100).toFixed(0)}% 仓</div></div>
         <div class="kpi"><div class="k-label">持仓</div><div class="k-val">${holds.length}/6</div><div class="k-sub">${holds.map(p => p.name).join('、') || '空仓'}</div></div>
         <div class="kpi"><div class="k-label">待触发</div><div class="k-val">${waitPlan.length}</div><div class="k-sub">${dist.map(d => `共识${d.n}:${d.c}`).join(' · ')}</div></div>
@@ -913,8 +916,8 @@
       <div class="chart-row">
         <div class="sec" data-nav="合并持仓" data-nav-icon="briefcase">
           <div class="sec-title"><span class="ti">${RV.ui.icon('briefcase')}</span>当前持仓 <span class="sec-chip">止损取最严 · 止盈取最先到</span></div>
-          ${holds.length ? `<div style="overflow-x:auto"><table class="data-table card-table"><thead><tr><th>股票</th><th>共识</th><th>来源</th><th>成本</th><th>现价</th><th>当日</th><th>收益</th><th>止损/止盈</th></tr></thead><tbody>
-            ${holds.map(p => { const pxv = p.last != null ? p.last : p.last_close != null ? p.last_close : p.cost; const pnl = (pxv / p.cost - 1) * 100; return `<tr><td class="sname" style="font-weight:700;color:var(--accent);cursor:pointer" onclick="window.__stock('${p.code}')">${p.name}</td><td>${p.consensus ? consensusChip(p.consensus) : '--'}</td><td class="neutral">${(p.from || []).map(k => META[k].label).join('+') || '--'}</td><td>${fmt(p.cost)}</td><td class="${pcl(p.last_chg)}">${fmt(pxv)}</td><td class="${pcl(p.last_chg)}">${p.last_chg != null ? RV.fmt.pct(p.last_chg) : '--'}</td><td class="${pcl(pnl)}">${RV.fmt.pct(pnl)}</td><td>${p.stop_atr ? '<span class="down">' + fmt(p.stop_atr) + '</span>' : '--'} / ${p.tp ? '<span class="up">' + fmt(p.tp) + '</span>' : '--'}</td></tr>`; }).join('')}
+          ${holds.length ? `<div style="overflow-x:auto"><table class="data-table card-table"><thead><tr><th>股票</th><th>共识</th><th>来源</th><th>成本价</th><th>现价</th><th>当日</th><th>收益</th><th>止损/止盈</th></tr></thead><tbody>
+            ${holds.map(p => { const pxv = p.last != null ? p.last : p.last_close != null ? p.last_close : p.cost; const pnl = (pxv / p.cost - 1) * 100; return `<tr style="cursor:pointer" ${pdAttr(p)}><td class="sname" style="font-weight:700;color:var(--accent);cursor:pointer" onclick="window.__stock('${p.code}')">${p.name}</td><td>${p.consensus ? consensusChip(p.consensus) : '--'}</td><td class="neutral">${(p.from || []).map(k => META[k].label).join('+') || '--'}</td><td>${fmt(p.cost)}</td><td class="${pcl(p.last_chg)}">${fmt(pxv)}</td><td class="${pcl(p.last_chg)}">${p.last_chg != null ? RV.fmt.pct(p.last_chg) : '--'}</td><td class="${pcl(pnl)}">${RV.fmt.pct(pnl)}</td><td>${p.stop_atr ? '<span class="down">' + fmt(p.stop_atr) + '</span>' : '--'} / ${p.tp ? '<span class="up">' + fmt(p.tp) + '</span>' : '--'}</td></tr>`; }).join('')}
           </tbody></table></div>` : '<div class="neutral" style="padding:8px">空仓 · 等共识触发</div>'}
         </div>
         <div class="sec" data-nav="待触发" data-nav-icon="crosshairs">
@@ -925,12 +928,12 @@
         </div>
       </div>
       <div class="sec" data-nav="合并净值" data-nav-icon="chart-line">
-        <div class="sec-title"><span class="ti">${RV.ui.icon('chart-line')}</span>合并·共识净值 <span class="sec-chip">真实账户 · 独立5万</span></div>
+        <div class="sec-title"><span class="ti">${RV.ui.icon('chart-line')}</span>合并·共识净值 <span class="sec-chip">真实账户 · 独立2万</span></div>
         <div class="chart-box" id="eq-chart-mix"></div>
         <div class="reason">🔺买 🔻卖 · 点击任意点看当日每笔。${arch.equity_curve && arch.equity_curve.length ? `旧版被动加权指数（${arch.equity_curve.length} 点，至 ${arch.equity_curve[arch.equity_curve.length - 1].date}）已归档，不再计入。` : ''}</div>
       </div>
       <div class="sec" data-nav="成交流水" data-nav-icon="receipt">
-        <div class="sec-title"><span class="ti">${RV.ui.icon('receipt')}</span>成交流水 <span class="sec-chip">${trades.length} 笔 · 独立5万账户</span></div>
+        <div class="sec-title"><span class="ti">${RV.ui.icon('receipt')}</span>成交流水 <span class="sec-chip">${trades.length} 笔 · 独立2万账户</span></div>
         ${trades.length ? `<div style="overflow-x:auto"><table class="data-table card-table"><thead><tr><th>日期</th><th>时分秒</th><th>方向</th><th>股票</th><th>价格</th><th>数量</th><th>金额</th><th>当时涨跌</th><th>盈亏</th><th>LLM</th><th>触发原因</th></tr></thead><tbody>
           ${trades.slice().reverse().map(t => `<tr><td>${t.date}</td><td class="neutral">${t.time || '--'}</td><td>${t.action === 'buy' ? '<span class="tag tag-buy">买</span>' : '<span class="tag tag-sell">卖</span>'}</td><td class="sname" style="font-weight:700;color:var(--accent);cursor:pointer" onclick="window.__stock('${t.code}')">${t.name}</td><td>${fmt(t.price)}</td><td>${t.shares}股</td><td>¥${fmt((t.price || 0) * (t.shares || 0))}</td><td class="${pcl(t.chg_at_fill)}">${t.chg_at_fill != null ? RV.fmt.pct(t.chg_at_fill) : '--'}</td><td class="${pcl(t.pnl)}">${t.action === 'sell' ? RV.fmt.pct(t.pnl_pct) : '--'}</td><td>${llmCell(t.llm)}</td><td class="reason">${(t.reason || '').slice(0, 55)}</td></tr>`).join('')}
         </tbody></table></div>` : '<div class="neutral" style="padding:8px">暂无成交</div>'}
@@ -943,9 +946,9 @@
         <div class="sec" data-nav="共识规则" data-nav-icon="book">
           <div class="sec-title"><span class="ti">${RV.ui.icon('book')}</span>合并规则（A 方案）</div>
           <div class="logic" style="font-size:12px;line-height:1.9">
-            <b>独立 5 万真账户</b>，不自建信号，汇总三子策略计划：<br>
+            <b>独立 2 万真账户</b>，不自建信号，汇总三子策略计划：<br>
             · <b>入场：</b>任一子策略给出买点即挂单，回踩线取<b>最浅</b>（最容易接到）<br>
-            · <b>仓位：</b>按共识数加权 —— 1 个策略 ¥${fmt(50000 * 0.08)} / 2 个 ¥${fmt(50000 * 0.13)} / 3 个 ¥${fmt(50000 * 0.20)}，最多 6 只<br>
+            · <b>仓位：</b>按共识数加权 —— 1 个策略 ¥${fmt(startOf('mix') * 0.08)} / 2 个 ¥${fmt(startOf('mix') * 0.13)} / 3 个 ¥${fmt(startOf('mix') * 0.20)}，最多 6 只<br>
             · <b>风控：</b>止损取三者<b>最严</b>（最早离场）、止盈取<b>最先到</b>，保本/移动止盈沿用（最保守）<br>
             · <b>闸门：</b>任一子策略大盘闸门 block → 不开新仓<br>
             · 持仓取并集（同只被多策略看好 → 合并成一笔，按共识数加大仓位）

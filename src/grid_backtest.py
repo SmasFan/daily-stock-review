@@ -316,10 +316,10 @@ def compute_anchor(panel: dict, ap: AnchorParams) -> dict:
     n = len(out["close"])
     close = out["close"]
 
-    has_pe = "pe_ttm" in out and out["pe_ttm"] and sum(1 for x in out["pe_ttm"] if x is not None) > mp
-    has_pb = "pb" in out and out["pb"] and sum(1 for x in out["pb"] if x is not None) > mp
-    has_dy = "dy_ttm" in out and out["dy_ttm"] and sum(1 for x in out["dy_ttm"] if x is not None) > mp
-    has_roe = "roe" in out and out["roe"] and sum(1 for x in out["roe"] if x is not None) > mp
+    has_pe = bool(out.get("pe_ttm"))
+    has_pb = bool(out.get("pb"))
+    has_dy = bool(out.get("dy_ttm"))
+    has_roe = bool(out.get("roe"))
 
     anchor_pe = anchor_pb = anchor_dy = anchor_roe = [None] * n
     dev_pe = dev_pb = dev_dy = dev_roe = [None] * n
@@ -362,20 +362,19 @@ def compute_anchor(panel: dict, ap: AnchorParams) -> dict:
         if w_sum > 0:
             anchor[i] = math.exp(log_sum / w_sum)
 
-    # 无估值因子时退化为价格均值线（收盘价相对 750 日简单均线的偏离）
+    # 每日独立判断可用估值因子；后续财务数据不会改变早期价格锚点。
     price_only = not col_w
-    if price_only:
-        ma = []
-        acc = 0.0
-        for i in range(n):
-            acc += close[i]
-            if i >= w:
-                acc -= close[i - w]
-            ma.append(acc / w if i >= w - 1 else None)
-        anchor = ma
+    acc = 0.0
+    for i, px in enumerate(close):
+        acc += px
+        if i >= w:
+            acc -= close[i - w]
+        length = min(i + 1, w)
+        if anchor[i] is None and length >= mp:
+            anchor[i] = acc / length
 
     dev = [close[i] / anchor[i] - 1.0 if (anchor[i] and anchor[i] > 0) else None for i in range(n)]
-    anchor_ok = [a is not None for a in anchor]
+    anchor_ok = [d is not None for d in dev]
 
     for key, arr in (("pe", anchor_pe), ("pb", anchor_pb), ("dy", anchor_dy), ("roe", anchor_roe)):
         if arr is not None:
@@ -467,19 +466,7 @@ class BacktestResult:
 def run_grid_backtest(name: str, panel: dict, sp: GridParams, ap: AnchorParams,
                       cfg: BacktestConfig) -> BacktestResult:
     """在单标的面板上运行网格均值回归策略。"""
-    # 数据不足时自适应缩短均值线窗口，保证至少留出 ~1 年评估段
-    n_all = len(panel["close"])
-    eff_ap = ap
-    if n_all < ap.lookback_days:
-        eff_lb = max(ap.min_periods, n_all - 250)
-        eff_lb = min(eff_lb, max(200, n_all // 2))
-        eff_ap = AnchorParams(
-            lookback_days=eff_lb,
-            fair_pct=ap.fair_pct,
-            min_periods=max(120, min(ap.min_periods, n_all // 3)),
-            weights=ap.weights,
-        )
-    a = compute_anchor(panel, eff_ap)
+    a = compute_anchor(panel, ap)
     n = len(a["close"])
     valid = a["anchor_ok"]
     if sum(1 for v in valid if v) < 30:
@@ -492,7 +479,12 @@ def run_grid_backtest(name: str, panel: dict, sp: GridParams, ap: AnchorParams,
     anchor = a["anchor"]
 
     # 有效参数：ATR 动态步长；ADX 序列用于趋势闸门
-    sp2 = resolve_grid_params(a, sp)
+    atr_pcts = [None] * n
+    if sp.dynamic_step and a.get("high") and a.get("low"):
+        atrs = ind.atr(a["high"], a["low"], close, 14)
+        atr_pcts = [atr / px if atr and px > 0 else None
+                    for atr, px in zip(atrs, close)]
+    sp2 = sp
     adx_vals = (ind.adx(a["high"], a["low"], a["close"], 14)
                 if (sp.adx_gate and a.get("high") and a.get("low")) else [None] * n)
 
@@ -500,7 +492,6 @@ def run_grid_backtest(name: str, panel: dict, sp: GridParams, ap: AnchorParams,
     nav = 1.0
     pos = math.nan
     lock = 0.0
-    prev_grid = 0
 
     navs, poss, devs, anchors, locks = [], [], [], [], []
     trades: List[TradeRecord] = []
@@ -515,13 +506,15 @@ def run_grid_backtest(name: str, panel: dict, sp: GridParams, ap: AnchorParams,
             locks.append(lock)
             continue
 
+        recent = [pct for pct in atr_pcts[max(0, i - 249):i + 1] if pct is not None]
+        sp2 = replace(sp, grid_step=min(sp.max_step, max(
+            sp.min_step, sp.atr_mult * statistics.median(recent)))) if recent else sp
         d = dev[i]
         if i == 0 or not valid[i - 1]:
             target = position_target(d, sp2)
             if target == target:
                 pos = target
                 lock = locked_from_dev(d, sp2) if sp2.use_lock else 0.0
-            prev_grid = grid_index(d, sp2)
         else:
             r_idx = close[i] / close[i - 1] - 1.0
             r_div = dy_daily[i] or 0.0
@@ -536,7 +529,7 @@ def run_grid_backtest(name: str, panel: dict, sp: GridParams, ap: AnchorParams,
                     lock = 0.0
 
             g = grid_index(d, sp2)
-            if g != prev_grid and pos == pos:
+            if g != grid_index(dev[i - 1], sp2) and pos == pos:
                 target = position_target(d, sp2)
                 # 锁仓下限：反弹时仓位不低于锁定量（不回吐）
                 if sp2.use_lock and lock > 0:
@@ -556,7 +549,6 @@ def run_grid_backtest(name: str, panel: dict, sp: GridParams, ap: AnchorParams,
                         pos_before=pos, pos_after=target,
                         amount=abs(amt), dev=round(d, 4), grid_idx=g))
                     pos = target
-                prev_grid = g
 
         navs.append(nav)
         poss.append(pos)

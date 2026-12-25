@@ -13,6 +13,7 @@
 池: full=36 股 / six=6 股精选；窗口同模拟盘 6 窗。
 输出 data/strategy_cmp.json + 终端对比表。
 """
+import argparse
 import json
 import os
 import sys
@@ -41,26 +42,12 @@ FEE, STAMP, CASH = 0.0003, 0.0005, 50000.0
 MAX_POS = 4
 
 
-def load_kl(pool):
-    import glob as _g
-    kl = {}
-    for c in pool:
-        cands = _g.glob(os.path.join(BASE_DIR, "data", "cache", "kline_long_%s_*.json" % c)) + \
-                _g.glob(os.path.join(BASE_DIR, "data", "cache", "long_%s_*.json" % c)) + \
-                _g.glob(os.path.join(BASE_DIR, "data", "cache", "kline_%s.json" % c))
-        best = None
-        for p in cands:
-            try:
-                d = json.load(open(p))
-                if isinstance(d, dict) and len(d.get("dates", [])) >= 60 \
-                        and "opens" in d and "closes" in d:
-                    if best is None or len(d["dates"]) > len(best["dates"]):
-                        best = d
-            except Exception:
-                pass
-        if best:
-            kl[c] = best
-    return kl
+def load_kl(pool, cache_dir=None, end=None):
+    from historical_cache import load_cached_kline
+
+    cache_dir = cache_dir or os.path.join(BASE_DIR, "data", "cache")
+    return {code: k for code in pool
+            if (k := load_cached_kline(code, cache_dir, end)) and len(k["dates"]) >= 60}
 
 
 def sma(v, n):
@@ -75,15 +62,51 @@ def sma(v, n):
     return out
 
 
+def _day_sig_arrays(k):
+    """按标的一次性预计算各日指标（与 DaySig 逐日现算完全等价）。"""
+    c, h, l = k["closes"], k["highs"], k["lows"]
+    n = len(c)
+    ma20 = sma(c, 20)
+    ma60 = sma(c, 60)
+    boll_lo = [None] * n
+    for i in range(19, n):
+        m = ma20[i]
+        seg = c[i - 19:i + 1]
+        sd = (sum((x - m) ** 2 for x in seg) / 20) ** 0.5
+        boll_lo[i] = m - 2 * sd if sd else None
+    hh20 = [None] * n
+    ll10 = [None] * n
+    for i in range(1, n):
+        hh20[i] = max(h[max(0, i - 20):i])
+        ll10[i] = min(l[max(0, i - 10):i])
+    chg60 = [0.0] * n
+    for i in range(60, n):
+        base = c[max(0, i - 60)]
+        chg60[i] = (c[i] / base - 1) * 100 if base else 0.0
+    return ma20, ma60, boll_lo, hh20, ll10, chg60
+
+
 class DaySig:
     """单票某日的技术状态（由截至当日数据算，无前视）。"""
 
-    def __init__(self, k, i):
+    def __init__(self, k, i, pre=None):
         self.i = i
         self.close = k["closes"][i]
         self.open = k["opens"][i]
         self.high = k["highs"][i]
         self.low = k["lows"][i]
+        if pre is not None:
+            ma20, ma60, boll_lo, hh20, ll10, chg60 = pre
+            self.ma20 = ma20[i]
+            self.ma60 = ma60[i] if i >= 59 else None
+            self.ma20_prev = ma20[i - 1] if i >= 1 else None
+            self.ma60_prev = ma60[i - 1] if i >= 60 else None
+            self.hh20 = hh20[i]
+            self.ll10 = ll10[i]
+            self.boll_mid = ma20[i]
+            self.boll_lo = boll_lo[i]
+            self.chg60 = chg60[i]
+            return
         c = k["closes"]
         h, l = k["highs"], k["lows"]
         self.ma20 = sma(c, 20)[i]
@@ -100,13 +123,15 @@ class DaySig:
             sd = (sum((x - m) ** 2 for x in seg) / 20) ** 0.5
         self.boll_mid = mid[i]
         self.boll_lo = mid[i] - 2 * sd if sd else None
-        self.chg60 = (c[i] / c[max(0, i - 60)] - 1) * 100 if i >= 60 else 0.0
+        base = c[max(0, i - 60)] if i >= 60 else 0
+        self.chg60 = (c[i] / base - 1) * 100 if base else 0.0
 
 
 def build_sigs(kl, dates_all, start, end=None):
     """为窗口每交易日预计算每票 DaySig（含窗口前历史预热）。"""
     sig_cache = defaultdict(dict)  # day -> {code: DaySig}
     dd_map = {c: {d: i for i, d in enumerate(k["dates"])} for c, k in kl.items()}
+    preps = {c: _day_sig_arrays(k) for c, k in kl.items()}
     all_days = set(dates_all)
     for day in all_days:
         if day < start or (end and day > end):
@@ -115,7 +140,7 @@ def build_sigs(kl, dates_all, start, end=None):
             i = dd_map[c].get(day)
             if i is None or i < 60:
                 continue
-            sig_cache[day][c] = DaySig(k, i)
+            sig_cache[day][c] = DaySig(k, i, preps[c])
     return sig_cache
 
 
@@ -156,29 +181,25 @@ def run_window(pool_name, pool, start, strat, kl, end=None):
     global _mom_cache
     _mom_cache = {}
     end = end or END
-    # 交易日序列（池内票交集 + 到 end）
-    dset = None
-    for k in kl.values():
-        s = set(k["dates"])
-        dset = s if dset is None else (dset & s)
-    dates = sorted(d for d in dset if start <= d <= end)
+    dates = sorted({d for k in kl.values() for d in k["dates"] if start <= d <= end})
     if len(dates) < 10:
         return None
     dd_map = {c: {d: i for i, d in enumerate(k["dates"])} for c, k in kl.items()}
-    sigs_all = build_sigs(kl, dset, start, end=end)
+    sigs_all = build_sigs(kl, dates, start, end=end)
 
     cash = CASH
     pos = {}   # code -> {shares, cost}
     eq_curve = []
+    last_signals = {}
     trades = 0
     budget = CASH / MAX_POS
 
     for di, day in enumerate(dates):
-        sigs = sigs_all.get(day, {})
         # 前一日收盘目标 → 今日开盘调仓（信号日=前一交易日）
         if di > 0:
             prev_day = dates[di - 1]
             prev_sigs = sigs_all.get(prev_day, {})
+            last_signals.update(prev_sigs)
             tgt = target(strat, prev_sigs, prev_day, prev_day[:7])
             if strat == "hold_ew":
                 tgt = set(kl.keys())
@@ -187,17 +208,17 @@ def run_window(pool_name, pool, start, strat, kl, end=None):
                 i = dd_map[c].get(day)
                 if i is not None:
                     today_px[c] = k["opens"][i]
-            # 卖出不在目标集的（boll_rev: 回中轨/上破轨也卖）
+            # 缺少昨日信号时保持原仓，停牌期间沿用上次收盘估值。
             for c in list(pos.keys()):
                 px = today_px.get(c)
-                if px is None:
+                if px is None or px <= 0:
                     continue
-                keep = c in tgt
-                if strat == "boll_rev":
-                    s = sigs.get(c)
-                    keep = c in tgt and s and s.close <= s.boll_mid  # 中轨下才留
-                    if c in tgt and s and s.close > s.boll_mid:
-                        keep = False
+                signal = last_signals.get(c) if strat in ("turtle", "boll_rev") else prev_sigs.get(c)
+                keep = c in tgt or signal is None
+                if signal is not None and strat == "turtle":
+                    keep = signal.close >= signal.ll10
+                if signal is not None and strat == "boll_rev":
+                    keep = signal.close < signal.boll_mid
                 if not keep:
                     sh = pos[c]["shares"]
                     proceeds = sh * px
@@ -211,7 +232,7 @@ def run_window(pool_name, pool, start, strat, kl, end=None):
                 if c in pos:
                     continue
                 px = today_px.get(c)
-                if not px:
+                if not px or px <= 0:
                     continue
                 b = budget if strat != "hold_ew" else CASH / max(len(tgt), 1)
                 b = min(b, cash * 0.98)
@@ -225,14 +246,15 @@ def run_window(pool_name, pool, start, strat, kl, end=None):
                         continue
                     cost = shares * px
                 cash -= cost + cost * FEE
-                pos[c] = {"shares": shares, "cost": px}
+                pos[c] = {"shares": shares, "last": px}
                 trades += 1
         # 收盘净值
         eq = cash
         for c, p in pos.items():
             i = dd_map[c].get(day)
-            px = kl[c]["closes"][i] if i is not None else p["cost"]
-            eq += p["shares"] * px
+            if i is not None:
+                p["last"] = kl[c]["closes"][i]
+            eq += p["shares"] * p["last"]
         eq_curve.append(eq)
     if not eq_curve:
         return None
@@ -242,11 +264,16 @@ def run_window(pool_name, pool, start, strat, kl, end=None):
         peak = max(peak, v)
         mdd = min(mdd, v / peak - 1)
     return {"ret": round(ret, 2), "mdd": round(mdd * 100, 2), "trades": trades,
-            "final": round(eq_curve[-1], 2), "end_eq": eq_curve[-1]}
+            "final": round(eq_curve[-1], 2), "end_eq": eq_curve[-1],
+            "first_date": dates[0], "last_date": dates[-1], "sessions": len(dates)}
 
 
 def main():
-    out = {}
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--end", default=END)
+    parser.add_argument("--cache-dir")
+    parser.add_argument("--output", default=os.path.join(BASE_DIR, "data", "strategy_cmp.json"))
+    args = parser.parse_args()
     pools = [("full", POOL_FULL), ("six", POOL_SIX)]
     print("%-14s %-6s" % ("策略", "池"), end="")
     for _, lab, _s in WINDOWS:
@@ -255,25 +282,23 @@ def main():
     results = []
     for pool_name, pool in pools:
         print("\n======== 池: %s (%d只) ========" % (pool_name, len(pool)))
-        kl = load_kl(pool)
-        # 公共日期
-        dset = None
-        for k in kl.values():
-            s = set(k["dates"])
-            dset = s if dset is None else (dset & s)
+        kl = load_kl(pool, args.cache_dir, args.end)
+        print(f"日线覆盖 {len(kl)}/{len(pool)}")
         for strat in STRATS:
             row = []
+            metrics = []
             for wk, _lab, start in WINDOWS:
-                r = run_window(pool_name, pool, start, strat, kl)
+                r = run_window(pool_name, pool, start, strat, kl, end=args.end)
+                metrics.append(r)
                 row.append(r["ret"] if r else None)
             # 显示
-            cells = " ".join("%9.1f%%" % (x or 0) for x in row)
+            cells = " ".join("%9.1f%%" % x if x is not None else "%10s" % "—" for x in row)
             print("%-10s %-6s %s" % (strat, pool_name, cells))
             results.append({"pool": pool_name, "strat": strat,
-                            "wins": [{"wk": w[0], "ret": r} for w, r in zip(WINDOWS, row)]})
-    json.dump(results, open(os.path.join(BASE_DIR, "data", "strategy_cmp.json"), "w"),
-              ensure_ascii=False, indent=1)
-    print("\n→ data/strategy_cmp.json")
+                            "wins": [{"wk": w[0], **(r or {"ret": None})} for w, r in zip(WINDOWS, metrics)]})
+    with open(args.output, "w", encoding="utf-8") as out:
+        json.dump(results, out, ensure_ascii=False, indent=1)
+    print("\n→", args.output)
 
 
 if __name__ == "__main__":

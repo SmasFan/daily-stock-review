@@ -16,8 +16,7 @@
   D 普涨过热反向：上证单日涨幅≥3%（普涨代理）后 1/5/10 日指数表现
   E 国家队增持：社保/汇金/证金/养老金 季度"增持/新进" → 下一季度收益（季度频率，样本少）
 
-统计口径：胜率=单笔持有期收益>0 占比；累计收益=单笔等权复利（含成本）；
-年化=按自然日年化；基准=同期沪深300。
+统计口径：事件策略报告单笔与信号日等权收益；MA 择时报告连续指数净值。
 """
 import json
 import os
@@ -25,8 +24,10 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+from bisect import bisect_right
 from collections import defaultdict
-from datetime import datetime, timedelta
+from statistics import median
+from datetime import date as calendar_date, datetime, timedelta
 from typing import Dict
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -139,7 +140,7 @@ def _sina_kline(code: str, count: int = 1400):
     if os.path.exists(cp):
         try:
             d = json.load(open(cp, encoding="utf-8"))
-            if len(d.get("closes", [])) >= 500:
+            if d.get("opens") and len(d.get("closes", [])) >= 500:
                 _SINA_KLINE_CACHE[code] = d
                 return d
         except Exception:
@@ -153,6 +154,7 @@ def _sina_kline(code: str, count: int = 1400):
         if not isinstance(rows, list) or not rows:
             return None
         out = {"dates": [r["day"] for r in rows],
+               "opens": [float(r["open"]) for r in rows],
                "closes": [float(r["close"]) for r in rows]}
         try:
             json.dump(out, open(cp, "w", encoding="utf-8"), ensure_ascii=False)
@@ -179,7 +181,7 @@ def _tencent_kline_full(code: str, count: int = 1300):
     if os.path.exists(cp):
         try:
             d = json.load(open(cp, encoding="utf-8"))
-            if len(d.get("closes", [])) >= count - 200:
+            if d.get("opens") and len(d.get("closes", [])) >= count - 200:
                 _TENCENT_KLINE_CACHE[code] = d
                 return d
         except Exception:
@@ -216,7 +218,9 @@ def _tencent_kline_full(code: str, count: int = 1300):
         time.sleep(0.5)
     if not rows_all:
         return None
+    rows_all = sorted({r[0]: r for r in rows_all}.values(), key=lambda r: r[0])
     out = {"dates": [r[0] for r in rows_all],
+           "opens": [float(r[1]) for r in rows_all],
            "closes": [float(r[2]) for r in rows_all]}
     try:
         json.dump(out, open(cp, "w", encoding="utf-8"), ensure_ascii=False)
@@ -226,78 +230,71 @@ def _tencent_kline_full(code: str, count: int = 1300):
     return out
 
 
-def _kline_close(code: str, date: str, hold_days: int):
-    """date 之后第 hold_days 个交易日的收盘价；返回 (entry_close, exit_close, exit_date)。
-
-    优先腾讯前复权长K线（稳健分页）；不足 900 根时用新浪不复权兜底。
-    """
-    k = _tencent_kline_full(code)
-    if k is None or len(k.get("closes", [])) < 900:
-        k = _sina_kline(code)
-    if not k or not k.get("closes"):
-        return None, None, None
-    closes, dates = k["closes"], k["dates"]
-    i = None
-    for j in range(len(dates) - 1, -1, -1):
-        if dates[j] <= date:
-            i = j
-            break
-    if i is None:
-        return None, None, None
+def _event_fill(k, signal_date, hold_days):
+    """信号日之后第一个可成交开盘买入，买入后第 hold_days 个交易日收盘退出。"""
+    if not k or hold_days < 1 or not k.get("opens"):
+        return None
+    dates = k["dates"]
+    if not dates or signal_date < dates[0]:
+        return None
+    i = bisect_right(dates, signal_date)
     j = i + hold_days
-    if j >= len(closes):
-        return None, None, None
-    return closes[i], closes[j], dates[j]
+    if j >= len(dates) or k["opens"][i] <= 0 or k["closes"][j] <= 0:
+        return None
+    return k["opens"][i], k["closes"][j], dates[i], dates[j]
+
+
+def _load_event_prices(code):
+    return _tencent_kline_full(code) or _sina_kline(code)
+
+
+def _event_trade(code, signal_date, hold_days, load_prices):
+    fill = _event_fill(load_prices(code), signal_date, hold_days)
+    if fill is None:
+        return None
+    entry, exit_, entry_date, exit_date = fill
+    return {"code": code, "date": signal_date, "entry": entry, "exit": exit_,
+            "entry_date": entry_date, "exit_date": exit_date,
+            "ret": exit_ / entry - 1 - 2 * COST}
 
 
 def backtest_billboard(data, hold_days: int = 5, top_n: int = 5,
-                       min_net: float = 3e7) -> Dict:
+                       min_net: float = 3e7, *, load_prices=_load_event_prices) -> Dict:
     """每日机构净买入 TopN 买入持有 hold_days 日。"""
     trades = []
     dates = sorted(data.keys())
     for d in dates:
         picked = []
         for code, v in data[d].items():
-            if v.get("net", 0) >= min_net:
-                picked.append((code, v))
-        picked.sort(key=lambda x: x[1]["net"], reverse=True)
+            net = v.get("net", (v.get("buy") or 0) - (v.get("sell") or 0))
+            if net >= min_net:
+                picked.append((code, net))
+        picked.sort(key=lambda x: (-x[1], x[0]))
         picks = picked[:top_n]
-        for code, v in picks:
-            entry, exit_, exit_date = _kline_close(code, d, hold_days)
-            if entry is None or exit_ is None:
-                continue
-            ret = exit_ / entry - 1 - 2 * COST
-            trades.append({"code": code, "date": d, "entry": entry, "exit": exit_,
-                           "exit_date": exit_date, "ret": ret, "net": v["net"]})
+        for code, net in picks:
+            trade = _event_trade(code, d, hold_days, load_prices)
+            if trade:
+                trades.append({**trade, "net": net})
     return _summarize(trades, "龙虎榜机构净买入 Top%d 持有%d日" % (top_n, hold_days))
 
 
 # ---------------- 策略 C：沪深300 MA20 择时 ----------------
 
-def backtest_trend_ma(index: str = "sh000300", ma: int = 20, start: str = "2021-08-01") -> Dict:
-    k = dp.fetch_index_kline(index, count=1300)
-    closes, dates = k["closes"], k["dates"]
-    rets = []
-    pos = False
-    equity = 1.0
-    dates_out = [d for d in dates if d >= start]
-    for i, d in enumerate(dates):
-        if d < start:
+def backtest_trend_ma(index: str = "sh000300", ma: int = 20, start: str = "2021-08-01",
+                      *, kline=None) -> Dict:
+    k = kline if kline is not None else dp.fetch_index_kline(index, count=1300)
+    closes, dates, opens = k["closes"], k["dates"], k["opens"]
+    sret, brets = [], []
+    invested = False
+    for i in range(ma, len(dates) - 1):
+        if dates[i] < start:
             continue
-        if i < ma:
-            continue
-        ma_v = sum(closes[i - ma:i]) / ma
-        sig = closes[i] > ma_v
-        nxt = rets_today = 0.0
-        if i + 1 < len(dates) and dates[i + 1] >= start:
-            nxt_ret = closes[i + 1] / closes[i] - 1
-            nxt = nxt_ret if sig else 0.0
-            rets_today = nxt_ret
-        rets.append({"date": d, "signal": 1 if sig else 0,
-                     "strategy": nxt, "bench": rets_today})
-    # 简化：按月统计胜率
-    sret = [r["strategy"] for r in rets]
-    brets = [r["bench"] for r in rets]
+        signal = closes[i - 1] > sum(closes[i - ma:i]) / ma
+        # 以开盘到下一开盘计收益，信号换向时在当日开盘扣单边费用。
+        gross = opens[i + 1] / opens[i] if signal else 1.0
+        sret.append(gross * (1 - COST if signal != invested else 1) - 1)
+        brets.append(opens[i + 1] / opens[i] - 1)
+        invested = signal
     def stats(rl):
         eq = 1.0
         for r in rl:
@@ -308,14 +305,14 @@ def backtest_trend_ma(index: str = "sh000300", ma: int = 20, start: str = "2021-
                 "win": sum(1 for r in rl if r > 0) / max(len(rl), 1),
                 "n": len(rl)}
     return {"name": "沪深300 MA%d 趋势择时" % ma, "strategy": stats(sret),
-            "benchmark": stats(brets), "trades": len(rets)}
+            "benchmark": stats(brets), "sessions": len(sret)}
 
 
 # ---------------- 策略 D：普涨过热反向 ----------------
 
-def backtest_overheat(index: str = "sh000001", thresholds=(0.015, 0.02, 0.03)) -> Dict:
+def backtest_overheat(index: str = "sh000001", thresholds=(0.015, 0.02, 0.03), *, kline=None) -> Dict:
     """上证单日涨幅≥threshold 视为普涨过热日，统计其后 1/5/10 日指数收益。"""
-    k = dp.fetch_index_kline(index, count=1300)
+    k = kline if kline is not None else dp.fetch_index_kline(index, count=1300)
     closes, dates = k["closes"], k["dates"]
     out = {"thresholds": {}}
     for th in thresholds:
@@ -345,38 +342,30 @@ def backtest_overheat(index: str = "sh000001", thresholds=(0.015, 0.02, 0.03)) -
 # ---------------- 策略 B：主力资金流选股（样本期短） ----------------
 
 def backtest_fflow_pick(hold_days: int = 5, top_n: int = 10,
-                        max_days: int = 110) -> Dict:
-    """股票池主力净流入 TopN 持有 hold_days 日。样本期为可获取的资金流历史长度。"""
-    from src.stock_pool import WATCHLIST_CODES
-    codes = WATCHLIST_CODES
-    print(f"   拉取 {len(codes)} 只资金流历史…")
-    h = {}
-    for c in codes:
-        f = ff.fetch_stock_fflow_history(c, days=0)
-        if f:
-            h[c] = f
-        time.sleep(0.15)
-    # 按日期对齐信号
-    dates = sorted({d for f in h.values() if f for d in f.get("dates", [])})
-    if len(dates) > max_days:
-        dates = dates[-max_days:]
+                        max_days: int = 110, *, histories=None,
+                        load_prices=_load_event_prices, start="", end="9999-12-31") -> Dict:
+    """按历史日资金流排名，每笔在信号之后的首个开盘执行。"""
+    if histories is None:
+        from src.stock_pool import WATCHLIST_CODES
+        histories = {}
+        for c in WATCHLIST_CODES:
+            f = ff.fetch_stock_fflow_history(c, days=0)
+            if f:
+                histories[c] = f
+            time.sleep(0.15)
+    ranked = defaultdict(list)
+    for code, history in histories.items():
+        rows = history.get("items") or [history.get("today") or {}]
+        for row in rows:
+            if start <= (row.get("date") or "") <= end and (row.get("main_net") or 0) > 0:
+                ranked[row["date"]].append((code, row["main_net"]))
+    dates = sorted(ranked)[-max_days:] if max_days else sorted(ranked)
     trades = []
     for d in dates:
-        strengths = []
-        for c, f in h.items():
-            t = f.get("today") if f else None
-            if not t or t.get("date") != d:
-                continue
-            if t.get("main_net") is None or t.get("main_net") <= 0:
-                continue
-            strengths.append((c, t["main_net"]))
-        strengths.sort(key=lambda x: x[1], reverse=True)
-        for c, net in strengths[:top_n]:
-            entry, exit_, exit_date = _kline_close(c, d, hold_days)
-            if entry is None or exit_ is None:
-                continue
-            trades.append({"code": c, "date": d, "ret": exit_ / entry - 1 - 2 * COST,
-                           "net": net, "exit_date": exit_date})
+        for c, net in sorted(ranked[d], key=lambda pair: (-pair[1], pair[0]))[:top_n]:
+            trade = _event_trade(c, d, hold_days, load_prices)
+            if trade:
+                trades.append({**trade, "net": net})
     return _summarize(trades, "主力资金流选股 Top%d 持有%d日（样本期 %s~%s，共 %d 日）"
                       % (top_n, hold_days, dates[0] if dates else "-", dates[-1] if dates else "-", len(dates)))
 
@@ -401,87 +390,90 @@ def fetch_holders_history(code: str) -> list:
     return rows_all
 
 
-def backtest_national_picks() -> Dict:
-    """季度口径：社保/汇金/证金/养老金 增持（持股数环比增加）或新进 → 季报截止日+60交易日收益。"""
-    from src.stock_pool import WATCHLIST_CODES, MARKET_POOL_CODES
-    codes = list(dict.fromkeys(WATCHLIST_CODES + MARKET_POOL_CODES))
+def holder_events(rows, matches):
+    """按报告期判定股东变化，按实际公告日确定信息可用性。"""
+    holders = defaultdict(dict)
+    for row in rows:
+        name = row.get("HOLDER_NAME") or ""
+        if not matches(name):
+            continue
+        end = (row.get("END_DATE") or "")[:10]
+        notice = (row.get("NOTICE_DATE") or row.get("ANNOUNCE_DATE") or "")[:10]
+        try:
+            if calendar_date.fromisoformat(notice) < calendar_date.fromisoformat(end):
+                continue
+        except ValueError:
+            continue
+        previous = holders[name].get(end)
+        if previous is None or notice < previous[0]:
+            holders[name][end] = (notice, row)
+    for name, periods in holders.items():
+        for end, (notice, row) in sorted(periods.items()):
+            if end < "2021-01-01":
+                continue
+            quarter = (int(end[5:7]) - 1) // 3
+            year = int(end[:4])
+            prev_quarter = ("03-31", "06-30", "09-30", "12-31")[quarter - 1]
+            prev_end = f"{year - (quarter == 0)}-{prev_quarter}"
+            prev = periods.get(prev_end)
+            change = row.get("HOLD_NUM_CHANGE") or row.get("HOLD_CHANGE")
+            if change == "新进":
+                action = "新进"
+            elif prev and prev[0] <= notice:
+                try:
+                    delta = float(row["HOLD_NUM"]) - float(prev[1]["HOLD_NUM"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                action = "增持" if delta > 0 else ("减持" if delta < 0 else "维持")
+            else:
+                continue
+            yield {"holder": name, "report_date": end, "notice_date": notice, "action": action}
+
+
+def backtest_national_picks(*, holder_rows=None, load_prices=_load_event_prices,
+                            start="", end="9999-12-31") -> Dict:
+    """国家队股东新增或增持事件，按公告时间交易。"""
+    if holder_rows is None:
+        from src.stock_pool import WATCHLIST_CODES, MARKET_POOL_CODES
+        codes = dict.fromkeys(WATCHLIST_CODES + MARKET_POOL_CODES)
+        holder_rows = {}
+        for c in codes:
+            try:
+                holder_rows[c] = fetch_holders_history(c)
+            except Exception:
+                continue
+            time.sleep(0.1)
     nat_kw = ("社保", "汇金", "证券金融", "养老")
     trades = []
-    print(f"   扫描 {len(codes)} 只十大流通股东历史…", flush=True)
-    for c in codes:
-        try:
-            rows = fetch_holders_history(c)
-        except Exception:
-            continue
-        # 按持有者分组，按期排序，计算环比持股变化
-        holders = defaultdict(list)
-        for r in rows:
-            name = r.get("HOLDER_NAME") or ""
-            if not any(k in name for k in nat_kw):
+    for c, rows in holder_rows.items():
+        for event in holder_events(rows, lambda name: any(k in name for k in nat_kw)):
+            if event["action"] not in ("新进", "增持") or not start <= event["notice_date"] <= end:
                 continue
-            end = (r.get("END_DATE") or "")[:10]
-            if not end or end < "2021-01-01":
-                continue
-            holders[name].append({"end": end, "num": r.get("HOLD_NUM"),
-                                  "chg": r.get("HOLD_NUM_CHANGE") or r.get("HOLD_CHANGE") or ""})
-        for name, qs in holders.items():
-            qs.sort(key=lambda x: x["end"])
-            for i, q in enumerate(qs):
-                prev = qs[i - 1] if i > 0 else None
-                num = q["num"]
-                is_new = q["chg"] == "新进" and prev is None
-                is_inc = False
-                if prev and prev.get("num") is not None and num is not None:
-                    try:
-                        is_inc = float(num) > float(prev["num"]) * 1.001
-                    except (TypeError, ValueError):
-                        is_inc = False
-                if not (is_new or is_inc):
-                    continue
-                entry, exit_, exit_date = _kline_close(c, q["end"], 60)
-                if entry is None or exit_ is None:
-                    continue
-                trades.append({"code": c, "date": q["end"], "holder": name,
-                               "chg": "新进" if is_new else "增持",
-                               "ret": exit_ / entry - 1 - 2 * COST, "exit_date": exit_date})
-        time.sleep(0.1)
-    return _summarize(trades, "国家队(社保/汇金/证金/养老)季度增持/新进 → 下季度")
+            trade = _event_trade(c, event["notice_date"], 60, load_prices)
+            if trade:
+                trades.append({**trade, **event, "chg": event["action"]})
+    return _summarize(trades, "国家队季度增持/新进公告事件")
 
 
 # ---------------- 汇总 ----------------
 
 def _summarize(trades, name: str) -> Dict:
+    result = {"name": name, "kind": "event_study", "trades": len(trades)}
     if not trades:
-        return {"name": name, "trades": 0}
-    n = len(trades)
-    wins = sum(1 for t in trades if t["ret"] > 0)
+        return result
     rets = [t["ret"] for t in trades]
-    rets_sorted = sorted(rets)
-    dates = [t["date"] for t in trades if t.get("date")]
-    span_days = 0
-    if len(dates) >= 2:
-        try:
-            span_days = (datetime.strptime(max(dates), "%Y-%m-%d")
-                         - datetime.strptime(min(dates), "%Y-%m-%d")).days
-        except ValueError:
-            span_days = 0
-    years = span_days / 365 if span_days else 1
-    # 按日分组等权组合（实际可执行口径）：同日多笔取平均，逐日复利
-    by_day = {}
-    for t in trades:
-        by_day.setdefault(t["date"], []).append(t["ret"])
-    day_rets = [sum(v) / len(v) for v in by_day.values()]
-    eq = 1.0
-    for r in day_rets:
-        eq *= (1 + r)
-    annual = (eq ** (1 / years) - 1) if years and eq > 0 else 0
-    day_wins = sum(1 for r in day_rets if r > 0)
-    return {"name": name, "trades": n, "win_rate": wins / n,
-            "avg_ret": sum(rets) / n, "median_ret": rets_sorted[n // 2],
-            "day_cum": eq - 1, "day_annual": annual, "day_win_rate": day_wins / len(day_rets),
-            "day_count": len(day_rets), "span_days": span_days,
-            "best": max(rets), "worst": min(rets),
-            "sample": trades[:5]}
+    by_day = defaultdict(list)
+    for trade in trades:
+        by_day[trade["date"]].append(trade["ret"])
+    day_rets = [sum(group) / len(group) for group in by_day.values()]
+    return {**result, "win_rate": sum(r > 0 for r in rets) / len(rets),
+            "avg_ret": sum(rets) / len(rets), "median_ret": median(rets),
+            "signal_day_avg_ret": sum(day_rets) / len(day_rets),
+            "signal_day_win_rate": sum(r > 0 for r in day_rets) / len(day_rets),
+            "day_count": len(day_rets),
+            "span_days": (calendar_date.fromisoformat(max(by_day))
+                          - calendar_date.fromisoformat(min(by_day))).days,
+            "best": max(rets), "worst": min(rets), "sample": trades[:5]}
 
 
 def run_all():
@@ -535,7 +527,7 @@ def run_all():
             print("   无有效交易")
             continue
         print(f"   单笔: 胜率 {v['win_rate']*100:.1f}% | 平均 {v['avg_ret']*100:+.2f}% | 中位 {v['median_ret']*100:+.2f}% (n={v['trades']})")
-        print(f"   每日等权组合: 胜率 {v['day_win_rate']*100:.0f}% | 累计 {v['day_cum']*100:+.1f}% | 年化 {v['day_annual']*100:+.1f}% | 周期 {v['span_days']} 天")
+        print(f"   信号日事件均值 {v['signal_day_avg_ret']*100:+.2f}% | 胜率 {v['signal_day_win_rate']*100:.0f}% | 周期 {v['span_days']} 天")
         print(f"   单笔最好 {v['best']*100:+.1f}% / 最差 {v['worst']*100:+.1f}%")
     json.dump(results,
               open(os.path.join(BASE_DIR, "data", "strategy_results.json"), "w"),

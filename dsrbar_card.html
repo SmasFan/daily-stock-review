@@ -7,13 +7,13 @@
   :root{
     --fg:#1c1d20; --fg2:#5b6068; --fg3:#8c9199;
     --line:rgba(0,0,0,.09); --up:#c62828; --down:#1b7f3b;
-    --chip:rgba(0,0,0,.045); --chipOn:rgba(0,0,0,.09);
+    --chip:rgba(0,0,0,.045); --chipOn:rgba(0,0,0,.09); --panel:#fff;
   }
   @media (prefers-color-scheme: dark){
     :root{
       --fg:#e9eaec; --fg2:#a8adb5; --fg3:#7b818a;
       --line:rgba(255,255,255,.12); --up:#ff6b6b; --down:#4ade80;
-      --chip:rgba(255,255,255,.07); --chipOn:rgba(255,255,255,.14);
+      --chip:rgba(255,255,255,.07); --chipOn:rgba(255,255,255,.14); --panel:#22242a;
     }
   }
   *{box-sizing:border-box}
@@ -53,6 +53,8 @@
   .row .nm i{font-style:normal; font-size:10.5px; color:var(--fg3); margin-left:4px}
   .row[data-acc]{cursor:default; border-radius:3px}
   .row[data-acc]:hover{background:var(--chipOn)}
+  .pos-item{cursor:pointer; border-radius:4px; margin:0 -4px; padding:0 4px}
+  .pos-item:hover{background:var(--chip)}
   .row.on{background:var(--chipOn); font-weight:600}
   .row.tot{border-bottom:1px solid var(--line); padding-bottom:5px; margin-bottom:3px; color:var(--fg2)}
   .scope{font-size:10px; color:var(--fg3); margin:-2px 0 7px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
@@ -89,6 +91,22 @@
   .dot.off{background:#c0c4ca}
   .up{color:var(--up)} .down{color:var(--down)} .dim{color:var(--fg3)}
   .hide{display:none}
+
+  /* 持仓详情弹窗 */
+  .pd-ov{position:fixed; inset:0; z-index:9999; background:rgba(15,23,42,.46); display:flex; align-items:center; justify-content:center; padding:12px}
+  .pd-box{width:min(370px,100%); max-height:84vh; overflow:auto; background:var(--panel); color:var(--fg); border-radius:12px; box-shadow:0 16px 48px rgba(0,0,0,.35); user-select:text}
+  .pd-head{display:flex; align-items:center; gap:6px; padding:11px 13px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--panel); border-radius:12px 12px 0 0}
+  .pd-name{font-size:13px; font-weight:700}
+  .pd-code{font-size:10px; color:var(--fg3); font-weight:500}
+  .pd-tag{font-size:9.5px; font-weight:600; padding:0 5px; border-radius:3px; background:var(--chipOn); color:var(--fg2)}
+  .pd-tag.s{color:var(--down)}
+  .pd-x{margin-left:auto; border:0; background:var(--chip); color:var(--fg2); border-radius:6px; width:22px; height:22px; line-height:1; font-size:14px; cursor:pointer}
+  .pd-kv{display:grid; grid-template-columns:1fr 1fr; gap:8px 12px; padding:11px 13px 13px}
+  .pd-kv>div{min-width:0}
+  .pd-kv .k{font-size:9.5px; color:var(--fg3)}
+  .pd-kv .v{font-size:11.5px; font-weight:600; font-variant-numeric:tabular-nums; word-break:break-word}
+  .pd-kv .v.wide{grid-column:1/-1}
+  .pd-kv .v.up{color:var(--up)} .pd-kv .v.down{color:var(--down)}
 </style>
 </head>
 <body>
@@ -123,10 +141,10 @@
 
     <!-- 红利 -->
     <section id="dv" class="hide">
-      <h4 style="margin-top:0">焚决 <span style="font-weight:400;color:var(--fg3)">红利三 ETF · 130% · 日度再平衡</span></h4>
+      <h4 style="margin-top:0">焚决 <span style="font-weight:400;color:var(--fg3)">450/890 各半 · 无杠杆 · 日度再平衡</span></h4>
       <div class="pools">
         <div>净值 · 累计<b id="dl-eq">—</b><span id="dl-pnl">—</span></div>
-        <div>仓位 · 融资<b id="dl-gross">—</b><span id="dl-debt">—</span></div>
+        <div>仓位 · 现金<b id="dl-gross">—</b><span id="dl-debt">—</span></div>
       </div>
       <div id="dl-pos"><div class="empty">读取中…</div></div>
       <h4 style="margin-top:12px">红利回踩 · 长持 <span style="font-weight:400;color:var(--fg3)">11 只池</span></h4>
@@ -141,7 +159,7 @@
         <div>持仓 · 当日<b id="dv-n">—</b><span id="dv-day">—</span></div>
         <div>现金<b id="dv-cash">—</b></div>
       </div>
-      <h4>当前持仓 <span style="font-weight:400;color:var(--fg3)">股数 · 浮盈 · 当日涨幅</span></h4>
+      <h4>当前持仓 <span style="font-weight:400;color:var(--fg3)">股数 · 成本价 · 浮盈 · 当日涨幅</span></h4>
       <div id="dv-pos"><div class="empty">读取中…</div></div>
       <h4>回踩买点</h4>
       <div id="dv-plan"></div>
@@ -161,7 +179,7 @@
         <div>持仓<b id="sl-n">—</b></div>
         <div>待触发<b id="sl-wait">—</b></div>
       </div>
-      <h4>四个策略 <span style="font-weight:400;color:var(--fg3)">（点击查看该策略）</span></h4>
+      <h4>五个策略 <span style="font-weight:400;color:var(--fg3)">（点击查看该策略）</span></h4>
       <div id="sl-accts"></div>
       <h4 id="sl-plan-title">待触发买点</h4>
       <div id="sl-plan"></div>
@@ -189,6 +207,143 @@ const $ = s => document.querySelector(s);
 const fmt = (n, d = 2) => (n == null || isNaN(n)) ? '—' : Number(n).toLocaleString('zh-CN', {minimumFractionDigits: d, maximumFractionDigits: d});
 const pct = n => (n == null || isNaN(n)) ? '—' : (n > 0 ? '+' : '') + Number(n).toFixed(2) + '%';
 const cls = n => n > 0 ? 'up' : (n < 0 ? 'down' : 'dim');
+const fmtPx = n => {
+  if (n == null || n === '' || !isFinite(Number(n))) return '—';
+  const v = Number(n), a = Math.abs(v), d = a < 1 ? 4 : (a < 10 ? 3 : 2);
+  return v.toLocaleString('zh-CN', {maximumFractionDigits: d});
+};
+
+function pdEsc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function pdFin(v) { return v != null && v !== '' && isFinite(Number(v)); }
+function pdPick(o, keys) { for (const k of keys) { if (o[k] != null && o[k] !== '') return o[k]; } return null; }
+function pdNum(v, d) { if (!pdFin(v)) return '—'; return Number(v).toLocaleString('zh-CN', {minimumFractionDigits: d == null ? 2 : d, maximumFractionDigits: d == null ? 2 : d}); }
+function pdPrice(v) {
+  if (!pdFin(v)) return '—';
+  const a = Math.abs(Number(v)), d = a < 1 ? 4 : (a < 10 ? 3 : 2);
+  return Number(v).toLocaleString('zh-CN', {maximumFractionDigits: d});
+}
+function pdPct(v) { if (!pdFin(v)) return '—'; const n = Number(v); return (n > 0 ? '+' : '') + n.toFixed(2) + '%'; }
+function pdCls(v) { if (!pdFin(v)) return ''; const n = Number(v); return n > 0 ? 'up' : (n < 0 ? 'down' : ''); }
+function pdTime(v) {
+  if (v == null || v === '') return '';
+  let d;
+  if (typeof v === 'number' || /^\d+(\.\d+)?$/.test(String(v))) {
+    let n = Number(v); if (n < 1e12) n *= 1000;
+    d = new Date(n);
+  } else {
+    d = new Date(String(v).replace(' ', 'T'));
+  }
+  if (isNaN(d.getTime())) return String(v);
+  return d.toLocaleString('zh-CN', {hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'});
+}
+function pdAttr(o) {
+  try { return 'data-pos="' + encodeURIComponent(JSON.stringify(o)) + '"'; } catch (e) { return ''; }
+}
+function openPosDetail(raw) {
+  let o = {};
+  if (raw && typeof raw === 'object') o = raw;
+  else {
+    try { o = JSON.parse(decodeURIComponent(raw)); } catch (e) {
+      try { o = JSON.parse(raw); } catch (e2) { o = {}; }
+    }
+  }
+  const sideRaw = String(pdPick(o, ['side', 'direction']) || '').toLowerCase();
+  const isShort = sideRaw === 'short' || sideRaw === '空' || sideRaw === 'sell';
+  const sign = isShort ? -1 : 1;
+  const cost = pdPick(o, ['cost', 'avg', 'entry', 'buy_price', 'buyPrice', 'cost_price']);
+  const price = pdPick(o, ['price', 'last', 'last_close', 'close']);
+  const qty = pdPick(o, ['qty', 'shares', 'amt']);
+  const notional = pdPick(o, ['notional', 'value', 'market_value']);
+  const margin = pdPick(o, ['margin']);
+  let lev = pdPick(o, ['lev', 'leverage']);
+  if (!pdFin(lev) && pdFin(notional) && pdFin(margin) && Number(margin) > 0) lev = Number(notional) / Number(margin);
+  let pnl = pdPick(o, ['pnl', 'float_pnl', 'unrealized']);
+  let pnlPct = pdPick(o, ['pnl_pct', 'pnlPct', 'profit_pct', 'ret_pct']);
+  if (!pdFin(pnlPct) && pdFin(cost) && pdFin(price) && Number(cost) > 0) {
+    pnlPct = (Number(price) / Number(cost) - 1) * 100 * sign;
+  }
+  if (!pdFin(pnl) && pdFin(pnlPct) && pdFin(notional)) pnl = Number(notional) * Number(pnlPct) / 100;
+  if (!pdFin(pnl) && pdFin(cost) && pdFin(price) && pdFin(qty)) {
+    pnl = (Number(price) - Number(cost)) * Number(qty) * sign;
+  }
+  const date = pdPick(o, ['buy_date']);
+  const clock = pdPick(o, ['buy_time']);
+  let opened = pdPick(o, ['opened', 'opened_at', 'open_time', 'entry_time']);
+  if (!opened && date) opened = String(date) + (clock ? ' ' + String(clock) : '');
+  if (!opened && o.ts != null) opened = o.ts;
+  let hold = pdPick(o, ['holdText', 'hold_text', 'holdHours', 'hold_hours']);
+  if (hold != null && /^\d+(\.\d+)?$/.test(String(hold))) {
+    const h = Number(hold);
+    hold = h >= 24 ? Math.floor(h / 24) + 'd' + Math.floor(h % 24) + 'h' : h.toFixed(1) + 'h';
+  }
+  if (!hold && opened) {
+    const od = new Date(typeof opened === 'number' || /^\d+$/.test(String(opened))
+      ? (Number(opened) < 1e12 ? Number(opened) * 1000 : Number(opened))
+      : String(opened).replace(' ', 'T'));
+    if (!isNaN(od.getTime())) {
+      const hrs = (Date.now() - od.getTime()) / 3600000;
+      if (hrs >= 0) hold = hrs >= 24 ? Math.floor(hrs / 24) + 'd' + Math.floor(hrs % 24) + 'h' : hrs.toFixed(1) + 'h';
+    }
+  }
+  const isCNY = pdFin(qty) && !pdFin(notional) || ['红利', '焚决', 'A股'].includes(o.pool);
+  const unit = isCNY ? '元' : (pdFin(notional) ? 'U' : '');
+  const rows = [];
+  const add = (k, v, c, wide) => { if (v != null && v !== '' && v !== '—') rows.push({k, v, c: c || '', wide: !!wide}); };
+  const strategy = pdPick(o, ['strategy', 'kind', 'desc']);
+  add('方向', isShort ? '空' : (sideRaw ? '多' : ''));
+  add('策略 / 账户', o.pool || strategy || '');
+  add('成本价 / 买入价', pdFin(cost) ? pdPrice(cost) : '');
+  add('现价', pdFin(price) ? pdPrice(price) : '');
+  add('数量', pdFin(qty) ? pdNum(qty, Math.abs(Number(qty)) < 1 ? 4 : (Number.isInteger(Number(qty)) ? 0 : 2)) : '');
+  add('市值 / 名义', pdFin(notional) ? pdNum(notional, 2) + (isCNY ? '元' : 'U') : '');
+  add('保证金', pdFin(margin) ? pdNum(margin, 2) + 'U' : '');
+  add('杠杆', pdFin(lev) ? pdNum(lev, 0) + 'x' : '');
+  add('浮盈亏', pdFin(pnl) ? (Number(pnl) > 0 ? '+' : '') + pdNum(pnl, 2) + unit : '', pdCls(pnl));
+  add('浮盈亏%', pdFin(pnlPct) ? pdPct(pnlPct) : '', pdCls(pnlPct));
+  const stop = pdPick(o, ['sl', 'stop', 'stop_price', 'stop_atr', 'stop_ma']);
+  const take = pdPick(o, ['tp', 'take_profit', 'target']);
+  const sell = pdPick(o, ['sell_price', 'sellPrice', 'exit_price']);
+  add('止损', pdFin(stop) ? pdPrice(stop) : '', 'down');
+  add('止盈', pdFin(take) ? pdPrice(take) : '', 'up');
+  if (pdFin(sell) && Number(sell) !== Number(stop) && Number(sell) !== Number(take)) add('卖出 / 清仓价', pdPrice(sell));
+  add('买入 / 开仓时间', opened ? pdTime(opened) : '', '', true);
+  add('持有时间', hold);
+  const dayChg = pdPick(o, ['last_chg', 'dayChange', 'day_chg']);
+  add('当日涨跌', pdFin(dayChg) ? pdPct(dayChg) : '', pdCls(dayChg));
+  add('周涨跌', pdFin(pdPick(o, ['weekChange', 'week_chg'])) ? pdPct(pdPick(o, ['weekChange', 'week_chg'])) : '', pdCls(pdPick(o, ['weekChange', 'week_chg'])));
+  add('月涨跌', pdFin(pdPick(o, ['monthChange', 'month_chg'])) ? pdPct(pdPick(o, ['monthChange', 'month_chg'])) : '', pdCls(pdPick(o, ['monthChange', 'month_chg'])));
+  add('档位', pdFin(o.lots) ? pdNum(o.lots, 0) : '');
+  add('峰值', pdFin(o.peak) ? (Math.abs(Number(o.peak)) <= 2 ? pdPct(Number(o.peak) * 100) : pdPct(o.peak)) : '');
+  const note = pdPick(o, ['reason', 'note']);
+  add('备注', note, '', true);
+  const old = document.getElementById('pd-ov');
+  if (old) old.remove();
+  const kv = rows.map(r => '<div' + (r.wide ? ' style="grid-column:1/-1"' : '') + '><div class="k">' + pdEsc(r.k) + '</div><div class="v ' + r.c + '">' + pdEsc(r.v) + '</div></div>').join('');
+  const name = pdPick(o, ['name', 'cn', 'symbol', 'sym', 'code']) || '持仓详情';
+  const code = pdPick(o, ['code', 'symbol', 'sym']) || '';
+  const html = '<div class="pd-ov" id="pd-ov"><div class="pd-box" role="dialog" aria-modal="true"><div class="pd-head">'
+    + '<span class="pd-name">' + pdEsc(name) + '</span>'
+    + (code && code !== name ? '<span class="pd-code">' + pdEsc(code) + '</span>' : '')
+    + (sideRaw ? '<span class="pd-tag ' + (isShort ? 's' : '') + '">' + (isShort ? '空' : '多') + '</span>' : '')
+    + '<button class="pd-x" aria-label="关闭">×</button></div><div class="pd-kv">'
+    + (kv || '<div style="grid-column:1/-1;color:var(--fg3)">暂无更多数据</div>') + '</div></div></div>';
+  document.body.insertAdjacentHTML('beforeend', html);
+  const ov = document.getElementById('pd-ov');
+  const close = () => ov.remove();
+  ov.addEventListener('click', e => { if (e.target === ov) close(); });
+  ov.querySelector('.pd-x').addEventListener('click', close);
+}
+document.addEventListener('click', e => {
+  const row = e.target.closest ? e.target.closest('[data-pos]') : null;
+  if (!row) return;
+  openPosDetail(row.getAttribute('data-pos'));
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    const ov = document.getElementById('pd-ov');
+    if (ov) ov.remove();
+  }
+});
 
 let BANK = null, DIV = null, SIM = null, LIVE = null, DLEV = null, DIVLV = {}, tab = 'bn', simKey = '', lastOk = 0;
 const qs = new URLSearchParams(location.search);
@@ -255,13 +410,15 @@ function renderBank() {
     const isShort = p.side === 'short';
     const lev = (Number(p.notional) && Number(p.margin)) ? (Number(p.notional) / Number(p.margin)).toFixed(0) + 'x' : '—';
     // 开仓价=买点，止损价=卖点（多：买开卖平；空：卖开买平，价格方向不影响标注）
-    const lv = '<div class="lv"><em>开</em><b class="b">' + fmt(p.entry) + '</b>'
-      + '<em style="margin-left:7px">止损</em><b class="s">' + fmt(p.sl) + '</b>'
-      + (p.side ? '<em style="margin-left:7px">' + (isShort ? '卖开·买平' : '买开·卖平') + '</em>' : '') + '</div>';
-    return '<div class="row"><span class="sd ' + (isShort ? 's' : 'l') + '">' + (isShort ? '空' : '多') + '</span>'
+    const lv = '<div class="lv"><em>成本价</em><b class="b">' + fmtPx(p.entry) + '</b>'
+      + '<em style="margin-left:7px">止损</em><b class="s">' + fmtPx(p.sl) + '</b>'
+      + (p.holdText ? '<em style="margin-left:7px">持有</em><b>' + p.holdText + '</b>' : '') + '</div>';
+    const pd = {...p, cost: p.entry, buy_price: p.entry, price: p.price, code: p.symbol, pool: '竞技场',
+      strategy: p.strategy, lev: (Number(p.notional) && Number(p.margin)) ? Number(p.notional) / Number(p.margin) : null};
+    return '<div class="pos-item" ' + pdAttr(pd) + '><div class="row"><span class="sd ' + (isShort ? 's' : 'l') + '">' + (isShort ? '空' : '多') + '</span>'
       + '<span class="nm">' + (p.name || p.symbol) + (p.cn ? '<i>' + p.cn + '</i>' : '') + '</span>'
       + '<span class="q">' + (p.holdText || '—') + ' · ' + lev + '</span>'
-      + '<span class="v ' + cls((isShort ? -1 : 1) * (p.dayChange || 0)) + '">' + pct((isShort ? -1 : 1) * (p.dayChange || 0)) + '</span></div>' + lv;
+      + '<span class="v ' + cls((isShort ? -1 : 1) * (p.dayChange || 0)) + '">' + pct((isShort ? -1 : 1) * (p.dayChange || 0)) + '</span></div>' + lv + '</div>';
   }).join('') : '<div class="empty">空仓，等信号</div>';
 }
 
@@ -271,7 +428,16 @@ function renderBankLive() {
   const a = LIVE.account || {}, s = LIVE.stats || {}, ps = LIVE.positions || [];
   const longs = ps.filter(p => p.side !== 'short').length, shorts = ps.length - longs;
   h.innerHTML = '实盘 · 全天候双向盘 <span style="font-weight:400;color:var(--fg3)">'
-    + fmt(a.equity) + 'U · ' + pct(a.returnPct) + ' · ' + ps.length + ' 仓</span>';
+    + fmt(a.equity) + 'U · ' + pct(a.returnPct) + ' · ' + ps.length + ' 仓'
+    + (LIVE.shadow ? ' <i style="font-style:normal">｜模拟 ' + fmt(LIVE.shadow.equity) + 'U · 差 '
+       + (LIVE.shadow.equity_gap >= 0 ? '+' : '') + fmt(LIVE.shadow.equity_gap) + 'U</i>' : '')
+    + '</span>';
+  if (LIVE.risk_alerts?.length) {
+    const warning = document.createElement('div');
+    warning.className = 'scope';
+    warning.textContent = '暂停开仓 · ' + LIVE.risk_alerts.join('；');
+    h.append(warning);
+  }
   const meta = '<div class="scope">多 ' + longs + ' · 空 ' + shorts
     + ' · 今日 ' + pct(a.today_ret)
     + ' · 胜率 ' + (s.win_rate == null ? '—' : fmt(s.win_rate) + '%') + '</div>';
@@ -285,16 +451,18 @@ function renderBankLive() {
       const x = sign * Number(v);
       return '<b class="' + cls(x) + '">' + pct(x) + '</b>';
     };
-    return '<div class="row"><span class="sd ' + (short ? 's' : 'l') + '">' + (short ? '空' : '多') + '</span>'
+    const pd = {...p, cost: p.entry, buy_price: p.entry, price: p.price, code: p.sym, pool: '实盘',
+      lev: (Number(p.notional) && Number(p.margin)) ? Number(p.notional) / Number(p.margin) : null};
+    return '<div class="pos-item" ' + pdAttr(pd) + '><div class="row"><span class="sd ' + (short ? 's' : 'l') + '">' + (short ? '空' : '多') + '</span>'
       + '<span class="nm">' + (p.cn || p.sym) + '<i>' + (p.sym || '') + '</i></span>'
       + '<span class="q">' + fmt(p.notional, 1) + 'U · ' + u + '</span>'
       + '<span class="v ' + cls(p.pnl) + '">' + (p.pnl >= 0 ? '+' : '') + fmt(p.pnl) + 'U</span></div>'
-      + '<div class="lv"><em>开</em><b class="b">' + fmt(p.entry) + '</b>'
-      + '<em style="margin-left:7px">止损</em><b class="s">' + fmt(p.stop) + '</b>'
-      + '<em style="margin-left:7px">现价</em><b>' + fmt(p.price) + '</b></div>'
+      + '<div class="lv"><em>成本价</em><b class="b">' + fmtPx(p.entry) + '</b>'
+      + '<em style="margin-left:7px">止损</em><b class="s">' + fmtPx(p.stop) + '</b>'
+      + '<em style="margin-left:7px">现价</em><b>' + fmtPx(p.price) + '</b></div>'
       + '<div class="lv"><em>今</em>' + mc(p.dayChange)
       + '<em style="margin-left:7px">周</em>' + mc(p.weekChange)
-      + '<em style="margin-left:7px">月</em>' + mc(p.monthChange) + '</div>';
+      + '<em style="margin-left:7px">月</em>' + mc(p.monthChange) + '</div></div>';
   }).join('') : meta + '<div class="empty">实盘空仓，等信号</div>';
 }
 
@@ -303,7 +471,7 @@ function renderDiv() {
   const cash = Number(DIV.cash) || 0;
   const ps = DIV.positions || [];
   const eq = cash + ps.reduce((s, p) => s + (Number(p.shares) || 0) * (Number(p.last) || 0), 0);
-  const start = Number(DIV.meta?.start_cash) || 100000;
+  const start = Number(DIV.meta?.start_cash) || 20000;
   const curve = DIV.equity_curve || [];
   const prev = curve.length >= 2 ? Number(curve[curve.length - 2].equity) : eq;
   const today = prev ? (eq / prev - 1) * 100 : 0;
@@ -327,13 +495,15 @@ function renderDiv() {
     const d = Number(p.last_chg ?? NaN);
     const lv = p.levels || {};
     const tp = avg ? avg * 1.15 : null;  // 红利策略止盈 = 成本×1.15（与看板一致）
-    const lvLine = '<div class="lv"><em>回踩买</em><b class="b">' + fmt(lv.dip_price, 3) + '</b>'
-      + '<em style="margin-left:7px">止盈</em><b class="s">' + (tp ? fmt(tp, 3) : '—') + '</b>'
-      + '<em style="margin-left:7px">清仓</em><b class="s">' + fmt(lv.exit_price, 3) + '</b></div>';
-    return '<div class="row"><span class="nm">' + (p.name || p.code) + '</span>'
+    const lvLine = '<div class="lv"><em>成本价</em><b class="b">' + fmtPx(avg) + '</b>'
+      + '<em style="margin-left:7px">回踩买</em><b class="b">' + fmtPx(lv.dip_price) + '</b>'
+      + '<em style="margin-left:7px">止盈</em><b class="s">' + (tp ? fmtPx(tp) : '—') + '</b>'
+      + '<em style="margin-left:7px">清仓</em><b class="s">' + fmtPx(lv.exit_price) + '</b></div>';
+    const pd = {...p, pool: '红利', cost: avg, buy_price: avg, price: last, sl: lv.exit_price, tp: tp, dayChange: p.last_chg};
+    return '<div class="pos-item" ' + pdAttr(pd) + '><div class="row"><span class="nm">' + (p.name || p.code) + '</span>'
       + '<span class="q">' + shares + '股</span>'
       + '<span class="q ' + cls(g) + '">' + pct(g) + '</span>'
-      + '<span class="v ' + (Number.isFinite(d) ? cls(d) : '') + '">' + (Number.isFinite(d) ? pct(d) : '—') + '</span></div>' + lvLine;
+      + '<span class="v ' + (Number.isFinite(d) ? cls(d) : '') + '">' + (Number.isFinite(d) ? pct(d) : '—') + '</span></div>' + lvLine + '</div>';
   }).join('') : '<div class="empty">尚未建仓</div>';
 
   const plan = (DIV.plan || []).filter(p => p.status !== 'full')
@@ -351,34 +521,37 @@ function renderDiv() {
 function renderDivLev() {
   if (!DLEV) {
     $('#dl-eq').textContent = '—'; $('#dl-gross').textContent = '—';
-    $('#dl-pos').innerHTML = '<div class="empty">杠杆组合未启动</div>';
+    $('#dl-pos').innerHTML = '<div class="empty">焚决未启动</div>';
     return;
   }
   const ps = DLEV.positions || [];
   const cash = Number(DLEV.cash) || 0;
   const pv = ps.reduce((s, p) => s + (Number(p.shares) || 0) * (Number(p.last) || 0), 0);
   const eq = cash + pv;
-  const start = Number(DLEV.meta?.start_cash) || 100000;
+  const start = Number(DLEV.meta?.start_cash) || 20000;
   const c = DLEV.equity_curve || [];
   const prev = c.length >= 2 ? Number(c[c.length - 2].equity) : eq;
   const today = prev ? (eq / prev - 1) * 100 : 0;
   const cum = start ? (eq / start - 1) * 100 : 0;
   const gross = eq > 0 ? pv / eq * 100 : 0;
-  const debt = Math.max(0, -cash);
 
   $('#dl-eq').innerHTML = fmt(eq, 0) + '<small>元</small>';
   $('#dl-pnl').textContent = '累计 ' + pct(cum) + ' · 今日 ' + pct(today);
   $('#dl-pnl').className = cls(cum);
   $('#dl-gross').innerHTML = fmt(gross, 0) + '<small>%</small>';
-  $('#dl-debt').textContent = '融资 ' + fmt(debt, 0) + ' 元 · ' + ps.length + ' 只';
+  $('#dl-debt').textContent = '现金 ' + fmt(cash, 0) + ' 元 · ' + ps.length + ' 只';
 
   $('#dl-pos').innerHTML = ps.length ? ps.map(p => {
     const avg = Number(p.avg) || 0, last = Number(p.last) || 0;
     const g = avg ? (last / avg - 1) * 100 : 0;
     const d = Number(p.last_chg ?? NaN);
-    return '<div class="row"><span class="nm">' + (p.name || p.code) + '</span>'
+    const pd = {...p, pool: '焚决', cost: avg, buy_price: avg, price: last, dayChange: p.last_chg};
+    const lvLine = '<div class="lv"><em>成本价</em><b class="b">' + fmtPx(avg) + '</b>'
+      + '<em style="margin-left:7px">现价</em><b>' + fmtPx(last) + '</b>'
+      + (p.buy_date ? '<em style="margin-left:7px">买入</em><b>' + p.buy_date + '</b>' : '') + '</div>';
+    return '<div class="pos-item" ' + pdAttr(pd) + '><div class="row"><span class="nm">' + (p.name || p.code) + '</span>'
       + '<span class="q ' + cls(g) + '">' + pct(g) + '</span>'
-      + '<span class="v ' + (Number.isFinite(d) ? cls(d) : '') + '" style="width:46px">' + (Number.isFinite(d) ? pct(d) : '—') + '</span></div>';
+      + '<span class="v ' + (Number.isFinite(d) ? cls(d) : '') + '" style="width:46px">' + (Number.isFinite(d) ? pct(d) : '—') + '</span></div>' + lvLine + '</div>';
   }).join('') : '<div class="empty">尚未建仓</div>';
 }
 
@@ -399,7 +572,7 @@ function renderSim() {
     const ref = c.length >= 2 ? Number(c[c.length - 2].equity) : 0;
     return ref ? (eqOf(a) / ref - 1) * 100 : 0;
   };
-  const startOf = a => Number(a.start_cash) || 50000;
+  const startOf = a => Number(a.start_cash) || 20000;
   let sumEq = 0, sumRef = 0, allPos = [], allWait = [];
   accts.forEach(a => {
     sumEq += eqOf(a);
@@ -443,25 +616,31 @@ function renderSim() {
   posRaw.forEach(p => { const k = p.code || p.name; (byCode[k] = byCode[k] || []).push(p); });
   const pos = Object.values(byCode).map(g => {
     const p = g[0], sh = g.reduce((s, x) => s + (Number(x.shares) || 0), 0);
-    const avg = Number(p.cost) || 0, last = Number(p.last ?? p.last_close ?? p.cost) || 0;
+    const avg = sh ? g.reduce((s, x) => s + (Number(x.shares) || 0) * (Number(x.cost) || 0), 0) / sh : (Number(p.cost) || 0);
+    const last = Number(p.last ?? p.last_close ?? p.cost) || 0;
     const dayChg = Number(p.last_chg ?? NaN);
     const isDiv = p.kind === 'dividend' || p.strategy === 'dividend';
     // 红利账户是派生账本，没有 stop_atr/tp：止盈按红利策略 cost×1.15，清仓价从完整红利账本取
     const stop = isDiv ? (DIVLV[p.code] || null) : (p.stop_atr || p.stop_ma);
     const tp = isDiv ? (avg ? avg * 1.15 : null) : p.tp;
-    return {name: p.name || p.code, sh, g: avg ? (last / avg - 1) * 100 : 0, d: Number.isFinite(dayChg) ? dayChg : null, n: g.length,
-            cost: p.cost, stop, tp, isDiv};
+    return {name: p.name || p.code, code: p.code, sh, g: avg ? (last / avg - 1) * 100 : 0,
+            d: Number.isFinite(dayChg) ? dayChg : null, n: g.length,
+            cost: avg, last, stop, tp, isDiv, raw: p,
+            pool: LABEL[p._k] || p._k || ''};
   });
   // 全池持仓/买点比 6 股池多得多，列表限长，保证首屏能同时看到持仓和买点
   const shownPos = pos.slice(0, 3);
-  $('#sl-pos').innerHTML = pos.length ? shownPos.map(p =>
-    '<div class="row"><span class="nm">' + p.name + (p.n > 1 ? ' ×' + p.n : '') + '</span>'
+  $('#sl-pos').innerHTML = pos.length ? shownPos.map(p => {
+    const pd = {...p.raw, name: p.name, code: p.code, pool: p.pool, shares: p.sh, cost: p.cost,
+      price: p.last, dayChange: p.d, sl: p.stop, tp: p.tp};
+    return '<div class="pos-item" ' + pdAttr(pd) + '><div class="row"><span class="nm">' + p.name + (p.n > 1 ? ' ×' + p.n : '') + '</span>'
     + '<span class="q">' + p.sh + '股</span>'
     + '<span class="q ' + (p.d == null ? '' : cls(p.d)) + '">当日 ' + (p.d == null ? '—' : pct(p.d)) + '</span>'
     + '<span class="v ' + cls(p.g) + '">' + pct(p.g) + '</span></div>'
-    + '<div class="lv"><em>成本</em><b class="b">' + fmt(p.cost) + '</b>'
-    + '<em style="margin-left:7px">' + (p.isDiv ? '清仓' : '止损') + '</em><b class="s">' + fmt(p.stop) + '</b>'
-    + '<em style="margin-left:7px">止盈</em><b class="s">' + fmt(p.tp) + '</b></div>').join('')
+    + '<div class="lv"><em>成本价</em><b class="b">' + fmtPx(p.cost) + '</b>'
+    + '<em style="margin-left:7px">' + (p.isDiv ? '清仓' : '止损') + '</em><b class="s">' + fmtPx(p.stop) + '</b>'
+    + '<em style="margin-left:7px">止盈</em><b class="s">' + fmtPx(p.tp) + '</b></div></div>';
+  }).join('')
     + (pos.length > shownPos.length ? '<div class="empty">另有 ' + (pos.length - shownPos.length) + ' 只 · 完整看板查看</div>' : '')
     : '<div class="empty">' + (sel ? LABEL[simKey] + ' 当前空仓' : '全池均空仓') + ' · 等回踩触发</div>';
 
@@ -496,7 +675,7 @@ function render() {
 }
 
 cmdButtons();
-// 四个策略行：点谁看谁的持仓/买点/净值，再点一次或点「全部策略」回到合计
+// 五个策略行：点谁看谁的持仓/买点/净值，再点一次或点「全部策略」回到合计
 $('#sl-accts').addEventListener('click', e => {
   const row = e.target.closest('[data-acc]');
   if (!row) return;

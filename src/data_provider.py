@@ -70,10 +70,10 @@ def _tencent_daily_rows(sym: str, count: int):
 
 # ---------------- 实时快照 ----------------
 
-def fetch_quotes(codes):
+def fetch_quotes(codes, *, execution=False):
     """股票/基金快照：保留同花顺有效值，腾讯逐票补缺及换手率。"""
     codes = list(dict.fromkeys(codes))
-    out = ths_api.fetch_snapshot(codes) if ths_api.available() else {}
+    out = ths_api.fetch_snapshot(codes) if not execution and ths_api.available() else {}
     needed = [c for c in codes if c not in out or not out[c].get('name')
               or out[c].get('turnover') is None or out[c].get('change') is None]
     for i in range(0, len(needed), 100):
@@ -142,7 +142,14 @@ def parse_quote(raw: str, code: str, full_symbol: bool = False):
     high = f(33, 0) or 0
     low = f(34, 0) or 0
     change_pct = ((price / prev_close - 1) * 100) if prev_close else (f(32, 0) or 0)
+    stamp = s(30)
+    timestamp = (f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]} "
+                 f"{stamp[8:10]}:{stamp[10:12]}:{stamp[12:14]}"
+                 if len(stamp) == 14 and stamp.isdigit() else None)
     return {
+        "quote_time": timestamp,
+        "limit_up": f(47),
+        "limit_down": f(48),
         "name": s(1, code),
         "code": code,
         "price": price,

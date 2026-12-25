@@ -21,11 +21,14 @@ flock / timeout / setsid / `stat -c` / `ss`，在 macOS 上跑不起来。
 """
 import datetime
 import fcntl
+import json
 import os
 import signal
 import subprocess
 import sys
 import time
+from collections import Counter
+from zoneinfo import ZoneInfo
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # 统一 LLM 行为（按决策路由，见 config/llm_routing.json）：
@@ -137,7 +140,7 @@ def etf_cache_stale():
 
 
 def now():
-    return datetime.datetime.now()
+    return datetime.datetime.now(ZoneInfo("Asia/Shanghai"))
 
 
 def in_trading(dt):
@@ -162,33 +165,41 @@ def task_recommend(push=False):
         git_push("recommend")
 
 
-def task_review(push=False):
+def task_review(push=False, local=False):
     log("=== 盘后复盘 ===")
     run("行业估值", ["scripts/update_sector_valuation.py"], 900, optional=True)
     if etf_cache_stale():
         run("ETF 成分", ["scripts/etf_components.py"], 900, optional=True)
-    run("复盘", ["run_review.py", "--mode", "review", "--top", "10"], 3600)
+    reviewed = run("复盘", ["run_review.py", "--mode", "review", "--top", "10"], 3600)
     run("宏观", ["run_review.py", "--mode", "macro"], 900, optional=True)
     run("外部因子", ["build_external.py"], 180)
     run("宏观LLM", ["macro_llm.py"], 900, optional=True)
     run("跟踪", ["run_review.py", "--mode", "tracking"], 900)
     run("趋势页", ["build_uptrend.py"], 600, optional=True)
     run("热力图", ["build_heatmap.py"], 300, optional=True)
-    run("微信推送", ["scripts/push_alerts.py", "close"], 300, optional=True)
+    if not local:
+        run("微信推送", ["scripts/push_alerts.py", "close"], 300, optional=True)
     run("低估值", ["run_review.py", "--mode", "lowval"], 1200, optional=True)
-    run("模拟盘计划", ["sim_live.py", "--plan"], 900, optional=True)
+    fresh = not local or (reviewed and review_date() == now().date().isoformat())
+    if fresh:
+        run("模拟盘计划", ["sim_live.py", "--plan"], 900, optional=True)
+    else:
+        log("[A股告警] 复盘行情缺失或过期，跳过模拟盘计划和结算")
     run("K线导出", ["build_kline_export.py"], 900, optional=True)
     today = now().strftime("%Y-%m-%d")
-    run("模拟盘复盘", ["sim_live.py", "--review", "--date", today], 600, optional=True)
-    run("冲刺盘自动", ["sim_sprint.py", "--auto"], 600, optional=True)
+    if fresh:
+        run("模拟盘复盘", ["sim_live.py", "--review", "--date", today], 600, optional=True)
+        if not local:
+            run("冲刺盘自动", ["sim_sprint.py", "--auto"], 600, optional=True)
     run("量化痕迹", ["scripts/quant_filter.py", "--pool"], 900, optional=True)
     run("外盘影子", ["scripts/ext_shadow.py"], 600, optional=True)
-    run("冲刺盘复盘", ["sim_sprint.py", "--review", "--date", today], 600, optional=True)
+    if fresh:
+        run("冲刺盘复盘", ["sim_sprint.py", "--review", "--date", today], 600, optional=True)
     if push:
         git_push("daily review")
 
 
-def task_intraday(push=False):
+def task_intraday(push=False, local=False):
     dt = now()
     hm = dt.hour * 100 + dt.minute
     mm = dt.minute
@@ -197,7 +208,8 @@ def task_intraday(push=False):
     if hm == 1200:
         log("=== 午间大盘 ===")
         run("午间复盘", ["run_review.py", "--mode", "review", "--no-backtest"], 1800)
-        run("午间推送", ["scripts/push_alerts.py", "market"], 300, optional=True)
+        if not local:
+            run("午间推送", ["scripts/push_alerts.py", "market"], 300, optional=True)
         return
 
     if not in_trading(dt):
@@ -206,37 +218,93 @@ def task_intraday(push=False):
     log("=== 盘中 %02d:%02d ===" % (dt.hour, dt.minute))
     run("盘中推荐", ["run_review.py", "--mode", "recommend", "--top", "10"], 1200)
     run("趋势页", ["build_uptrend.py"], 600, optional=True)
-    run("模拟盘守卫", ["scripts/sim_live_guard.py"], 300, optional=True)
+    if not local:
+        run("模拟盘守卫", ["scripts/sim_live_guard.py"], 300, optional=True)
 
-    if mm % 30 == 0:
-        run("盘中复盘", ["run_review.py", "--mode", "review", "--no-backtest"], 1800)
+    # StartInterval 以加载时刻为基准，不能依赖刚好命中整点。
+    if mm % 30 == 0 or (local and not recently_written("review_data.json", 30)):
+        reviewed = run("盘中复盘", ["run_review.py", "--mode", "review", "--no-backtest"], 1800)
         qf = os.path.join(ROOT, "data/quant_filter.json")
         if not os.path.exists(qf) or datetime.date.fromtimestamp(os.path.getmtime(qf)) != dt.date():
             run("量化痕迹补算", ["scripts/quant_filter.py", "--pool"], 400, optional=True)
         run("外部因子", ["build_external.py"], 90, optional=True)
         run("宏观LLM", ["macro_llm.py"], 240, optional=True)
-        run("模拟盘重建", ["sim_live.py", "--intraday-plan"], 600, optional=True)
+        if not local or (reviewed and review_date() == dt.date().isoformat()):
+            run("模拟盘重建", ["sim_live.py", "--intraday-plan"], 600, optional=True)
+        else:
+            log("[A股告警] 复盘行情缺失或过期，跳过盘中计划重建")
         run("资金", ["run_review.py", "--mode", "institution"], 900, optional=True)
         run("回测", ["scripts/build_backtest.py"], 900, optional=True)
-        run("期货", ["run_review.py", "--mode", "metals"], 600, optional=True)
+        if not local:
+            run("期货", ["run_review.py", "--mode", "metals"], 600, optional=True)
         run("主线", ["build_mainline.py"], 600, optional=True)
         run("产业", ["build_industry.py"], 600, optional=True)
 
-    if mm == 0 and dt.hour in (10, 14):
+    if not local and mm == 0 and dt.hour in (10, 14):
         run("盘中播报", ["scripts/push_alerts.py", "intraday"], 300, optional=True)
 
-    if mm % 10 == 0:
+    if mm % 10 == 0 or (local and not recently_written("tracking_data.json", 10)):
         run("跟踪", ["run_review.py", "--mode", "tracking"], 600)
         if push:
             git_push("intraday update")
 
 
-def task_simscan():
-    if not in_trading(now()):
+def review_date():
+    """用行情所属日期判断新鲜度，避免旧 K 线重新生成后被当成当日行情。"""
+    try:
+        with open(os.path.join(ROOT, "data", "review_data.json"), encoding="utf-8") as f:
+            review = json.load(f)
+        dates = Counter(item.get("date") for item in review["items"] if item.get("date"))
+        date, count = dates.most_common(1)[0]
+        if count * 2 > len(review["items"]) and review["generatedAt"][:10] == date:
+            return date
+    except (OSError, ValueError, IndexError, KeyError, TypeError):
+        pass
+    return None
+
+
+def recently_written(filename, minutes):
+    try:
+        age = time.time() - os.path.getmtime(os.path.join(ROOT, "data", filename))
+        return 0 <= age <= minutes * 60
+    except OSError:
+        return False
+
+
+def task_a_share_health():
+    dt = now()
+    if not in_trading(dt):
         return
+    for filename, minutes in (("recommend_data.json", 30), ("sim_live.json", 15),
+                              ("sim_dividend.json", 15), ("sim_dividend_lev.json", 15),
+                              ("sim_sprint.json", 15)):
+        if not recently_written(filename, minutes):
+            log(f"[A股告警] {filename} 缺失或超过 {minutes} 分钟未更新")
+    rd = review_date()
+    if rd != dt.date().isoformat() and not recently_written("review_data.json", 60):
+        log("[A股告警] 复盘行情缺失或过期")
+
+
+def task_simscan(local=False):
+    dt = now()
+    if not in_trading(dt):
+        return
+    if local:
+        from src.sim_execution import previous_session
+        date = dt.date().isoformat()
+        signal_date = review_date()
+        try:
+            fresh = bool(signal_date and (signal_date == date or signal_date == previous_session(date)))
+        except Exception as error:
+            log(f"[A股告警] 无法确认上一交易日: {error}")
+            fresh = False
+    else:
+        fresh = True
+    if not fresh:
+        log("[A股告警] 复盘行情缺失或过期，由全池引擎限制新开仓，保留退出巡检")
     run("模拟盘巡检", ["sim_live.py", "--intraday"], 240, optional=True)
     run("红利池巡检", ["sim_dividend.py", "--intraday"], 240, optional=True)
-    run("红利杠杆组合巡检", ["sim_dividend_lev.py", "--intraday"], 120, optional=True)
+    run("焚决巡检", ["sim_dividend_lev.py", "--intraday"], 120, optional=True)
     run("冲刺盘巡检", ["sim_sprint.py", "--scan"], 120, optional=True)
 
 
@@ -293,7 +361,8 @@ def task_status():
         print("  " + " ".join(l.split()[:3]))
     print("\n数据新鲜度:")
     for f in ("review_data.json", "recommend_data.json", "tracking_data.json",
-              "external_data.json", "sim_live.json", "binance_arena.json"):
+              "external_data.json", "sim_live.json", "sim_dividend.json",
+              "sim_dividend_lev.json", "sim_sprint.json", "binance_arena.json"):
         p = os.path.join(ROOT, "data", f)
         if os.path.exists(p):
             age = (time.time() - os.path.getmtime(p)) / 3600
@@ -307,7 +376,12 @@ def task_status():
 def main():
     args = [a for a in sys.argv[1:]]
     action = args[0] if args else "status"
-    push = "--push" in args
+    local = "--a-share-local" in args
+    push = "--push" in args and not local
+    if local and action not in ("recommend", "review", "intraday", "simscan", "external", "a-share-health", "status"):
+        raise SystemExit("A 股调度入口不支持该任务")
+    if local and ROOT not in sys.path:
+        sys.path.insert(0, ROOT)
 
     if action == "status":
         return task_status()
@@ -319,14 +393,18 @@ def main():
         log("%s：上一轮仍在运行，跳过本轮" % action)
         return
     try:
+        if local and action in ("recommend", "review", "intraday") and now().weekday() >= 5:
+            return
         if action == "recommend":
             task_recommend(push)
         elif action == "review":
-            task_review(push)
+            task_review(push, local)
         elif action == "intraday":
-            task_intraday(push)
+            task_intraday(push, local)
         elif action == "simscan":
-            task_simscan()
+            task_simscan(local)
+        elif action == "a-share-health":
+            task_a_share_health()
         elif action == "external":
             lock.close()  # external 自带细粒度锁
             task_external(force="--force" in args)
