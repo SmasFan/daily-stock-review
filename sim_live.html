@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>实时模拟盘 · 全池五策略盘中触发</title>
+<title>实时模拟盘 · 全池六策略盘中触发</title>
 <link rel="stylesheet" href="assets/css/common.css?v=4">
 <link rel="stylesheet" href="assets/css/smasfx.css?v=2">
 <script src="assets/js/echarts.min.js"></script>
@@ -163,12 +163,13 @@
   const fmt = (v, d) => v == null ? '--' : Number(v).toFixed(d == null ? 2 : d);
   const pcl = v => v > 0 ? 'up' : (v < 0 ? 'down' : 'neutral');
   let S = null;
-  const ORDER = ['aggressive', 'balanced', 'disciplined', 'dividend', 'mix'];
+  const ORDER = ['aggressive', 'balanced', 'disciplined', 'dividend', 'dividend_kdj', 'mix'];
   const META = {
     aggressive: { badge: '#dc2626', icon: 'fire', label: '激进' },
     balanced: { badge: '#d97706', icon: 'scale-balanced', label: '稳健' },
     disciplined: { badge: '#2563eb', icon: 'shield-halved', label: '严守纪律' },
     dividend: { badge: '#0f766e', icon: 'coins', label: '红利' },
+    dividend_kdj: { badge: '#b8860b', icon: 'wave-square', label: '红利KDJ' },
     mix: { badge: '#7c3aed', icon: 'layer-group', label: '合并·共识' },
   };
   // 只展示全池 + 冲刺盘；6 股精选池后台仍记账，页面不再提供入口
@@ -295,7 +296,7 @@
     const nSell = todayTrades.filter(t => t.action === 'sell').length;
     const asof = (S.meta && S.meta.created) || '';
     return `<div class="th-mini" data-nav="今日合计" data-nav-icon="gauge-high">
-      <div class="m"><span>五账户合计</span><b>¥${fmt(sumEq)}</b></div>
+      <div class="m"><span>六账户合计</span><b>¥${fmt(sumEq)}</b></div>
       <div class="m"><span>今日收益</span><b class="${pcl(todayRet)}">${RV.fmt.pct(todayRet)}</b><span>${todayRef >= 0 ? '+' : ''}¥${fmt(todayRef)}</span></div>
       <div class="m"><span>持仓浮盈</span><b class="${pcl(floatPnl)}">${floatPnl >= 0 ? '+' : ''}¥${fmt(floatPnl)}</b></div>
       <div class="m"><span>最近成交</span><b>${todayTrades.length} 笔</b><span>${lastDate || '--'} 买${nBuy}/卖${nSell}</span></div>
@@ -304,7 +305,7 @@
     </div>`;
   }
 
-  /* 首屏：五个策略的当前持仓明细，一屏看完，不用点卡片也不用滚 */
+  /* 首屏：六个策略的当前持仓明细，一屏看完，不用点卡片也不用滚 */
   function holdingsOverview() {
     const rows = [];
     let float = 0, mv = 0;
@@ -330,9 +331,9 @@
         <td class="${pcl(r.amt)}">${r.amt >= 0 ? '+' : ''}¥${fmt(r.amt)}</td>
         <td>¥${fmt(r.val)}</td>
         <td class="neutral">${p.buy_date || '--'}</td>
-        <td>${p.stop_atr ? '<span class="down">' + fmt(p.stop_atr) + '</span>' : '--'} / ${p.tp ? '<span class="up">' + fmt(p.tp) + '</span>' : '--'}</td>
+        <td>${p.kind === 'dividend_kdj' ? '<span class="down">J&gt;80 清仓</span>' : (p.stop_atr ? '<span class="down">' + fmt(p.stop_atr) + '</span>' : '--') + ' / ' + (p.tp ? '<span class="up">' + fmt(p.tp) + '</span>' : '--')}</td>
       </tr>`;
-    }).join('') : '<tr><td colspan="11" class="neutral" style="padding:10px">五账户均空仓 · 等回踩触发</td></tr>';
+    }).join('') : '<tr><td colspan="11" class="neutral" style="padding:10px">六账户均空仓 · 等回踩触发</td></tr>';
     return `<div class="hov" data-nav="各策略持仓" data-nav-icon="briefcase">
       <div class="hov-t"><span style="color:var(--accent)">${RV.ui.icon('briefcase')}</span>各策略当前持仓
         <span class="sec-chip">${rows.length} 笔 · ${ORDER.length} 个账户</span>
@@ -412,7 +413,7 @@
       <details class="fold" data-nav="操作逻辑" data-nav-icon="magnifying-glass-chart">
         <summary>${RV.ui.icon('magnifying-glass-chart')} 操作逻辑 · 分析点 <span class="fold-hint">点击展开</span></summary>
         <div class="fold-body"><div style="font-size:12px;line-height:1.9">
-          <div>· <b>全池：</b>全部自选股 + 自选ETF前5成分股拆入，每日复盘动态扩容；<b>宏观闸门</b>控制开仓。全池 5 个账户（激进/稳健/严守纪律/红利/合并·共识）各 2 万起点，互不共享资金/计划/持仓，盘中同步触发成交。页顶还可切到「一周冲刺」盘（独立 2 万账本）。</div>
+          <div>· <b>全池：</b>全部自选股 + 自选ETF前5成分股拆入，每日复盘动态扩容；<b>宏观闸门</b>控制开仓。全池 6 个账户（激进/稳健/严守纪律/红利/红利KDJ/合并·共识）各 2 万起点，互不共享资金/计划/持仓，盘中同步触发成交。页顶还可切到「一周冲刺」盘（独立 2 万账本）。</div>
           <div>· <b>选股差异化(v3.2)：</b>三策略同一池但<b>评分标准不同</b>——激进=收益优先（60日动量/放量，避翻倍高位与主力出逃）；稳健=胜率优先（温和动量+回踩到位+主力净流入+不过热）；严守=最保守（深回踩企稳+主力不撤才买，RSI/乖离/弱趋势重罚）。各自按“复盘分+策略偏好”排序取 top8。</div>
           <div>· <b>何时买：</b>现价回踩到计划买点才触发；高开冲高 &gt;3% 不追</div>
           <div>· <b>何时卖：</b>破 ATR/保本止损、到止盈价、峰值回落8%（曾+8%以上，激进账户）</div>
@@ -844,7 +845,7 @@
       <div class="kpis" data-nav="${m.label}概览" data-nav-icon="${m.icon}">
         <div class="kpi"><div class="k-label">净值</div><div class="k-val">¥${fmt(eqOf(key))}</div><div class="k-sub">起始${(startOf(key) / 10000).toFixed(0)}万 · ${RV.fmt.pct(retOf(key))}</div></div>
         <div class="kpi"><div class="k-label">现金</div><div class="k-val">¥${fmt(a.cash)}</div><div class="k-sub">${(a.cash / Math.max(eqOf(key), 1) * 100).toFixed(0)}% 仓</div></div>
-        <div class="kpi"><div class="k-label">持仓</div><div class="k-val">${holds.length}/${key === 'dividend' ? 10 : (m.label === '严守纪律' ? 4 : 5)}</div><div class="k-sub">${holds.map(p => p.name).join('、') || '空仓'}</div></div>
+        <div class="kpi"><div class="k-label">持仓</div><div class="k-val">${holds.length}/${key === 'dividend' ? 10 : (key === 'dividend_kdj' ? 1 : (m.label === '严守纪律' ? 4 : 5))}</div><div class="k-sub">${holds.map(p => p.name).join('、') || '空仓'}</div></div>
         <div class="kpi"><div class="k-label">待触发</div><div class="k-val">${waitPlan.length}</div><div class="k-sub">现价回踩即买</div></div>
         <div class="kpi"><div class="k-label">成交</div><div class="k-val">${trades.length}笔</div><div class="k-sub">已实现 ${realized > 0 ? '+' : ''}¥${fmt(realized)}</div></div>
         <div class="kpi"><div class="k-label">净值曲线点</div><div class="k-val">${a.equity_curve.length}日</div><div class="k-sub">点击曲线看当日成交</div></div>
@@ -853,7 +854,7 @@
         <div class="sec" data-nav="持仓" data-nav-icon="briefcase">
           <div class="sec-title"><span class="ti">${RV.ui.icon('briefcase')}</span>当前持仓</div>
           ${holds.length ? `<div style="overflow-x:auto"><table class="data-table card-table"><thead><tr><th>股票</th><th>成本价</th><th>现价</th><th>当日</th><th>收益</th><th>金额</th><th>买入</th><th>止损/止盈</th></tr></thead><tbody>
-            ${holds.map(p => { const pxv = p.last != null ? p.last : p.last_close != null ? p.last_close : p.cost; const pnl = (pxv / p.cost - 1) * 100; const mv = p.shares * pxv; const pcTxt = p.prev_close ? `昨收 ${p.prev_close}` : ''; return `<tr style="cursor:pointer" ${pdAttr(p)}><td class="sname" style="font-weight:700;color:var(--accent);cursor:pointer" onclick="window.__stock('${p.code}')">${p.name}</td><td>${fmt(p.cost)}</td><td class="${p.last_chg != null ? pcl(p.last_chg) : 'neutral'}" title="${pcTxt}${p.last_ts ? ' · ' + p.last_ts : ''}">${fmt(pxv)}</td><td class="${p.last_chg != null ? pcl(p.last_chg) : 'neutral'}">${p.last_chg != null ? RV.fmt.pct(p.last_chg) : '--'}</td><td class="${pcl(pnl)}">${RV.fmt.pct(pnl)}</td><td>¥${fmt(mv)}</td><td>${p.buy_date} ${p.buy_time || ''}</td><td>${p.stop_atr ? '<span class="down">' + fmt(p.stop_atr) + '</span>' : '--'} / ${p.tp ? '<span class="up">' + fmt(p.tp) + '</span>' : '--'}</td></tr>`; }).join('')}
+            ${holds.map(p => { const pxv = p.last != null ? p.last : p.last_close != null ? p.last_close : p.cost; const pnl = (pxv / p.cost - 1) * 100; const mv = p.shares * pxv; const pcTxt = p.prev_close ? `昨收 ${p.prev_close}` : ''; return `<tr style="cursor:pointer" ${pdAttr(p)}><td class="sname" style="font-weight:700;color:var(--accent);cursor:pointer" onclick="window.__stock('${p.code}')">${p.name}</td><td>${fmt(p.cost)}</td><td class="${p.last_chg != null ? pcl(p.last_chg) : 'neutral'}" title="${pcTxt}${p.last_ts ? ' · ' + p.last_ts : ''}">${fmt(pxv)}</td><td class="${p.last_chg != null ? pcl(p.last_chg) : 'neutral'}">${p.last_chg != null ? RV.fmt.pct(p.last_chg) : '--'}</td><td class="${pcl(pnl)}">${RV.fmt.pct(pnl)}</td><td>¥${fmt(mv)}</td><td>${p.buy_date} ${p.buy_time || ''}</td><td>${p.kind === 'dividend_kdj' ? '<span class="down">J&gt;80 清仓</span>' : (p.stop_atr ? '<span class="down">' + fmt(p.stop_atr) + '</span>' : '--') + ' / ' + (p.tp ? '<span class="up">' + fmt(p.tp) + '</span>' : '--')}</td></tr>`; }).join('')}
           </tbody></table></div>` : '<div class="neutral" style="padding:8px">空仓 · 等回踩</div>'}
         </div>
         <div class="sec" data-nav="待触发" data-nav-icon="crosshairs">

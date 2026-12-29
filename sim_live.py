@@ -156,6 +156,17 @@ ACCOUNTS = {
                   "金字塔 3 档，涨 15% 减 1 档", "破 MA60-12% 或亏 10% 清仓"],
         "derived_from": "data/sim_dividend.json",
     },
+    # 2026-12-29：红利KDJ波段作为第 5 个策略账户进入全池（2 万口径，派生自 sim_dividend_kdj.py 账本）
+    "dividend_kdj": {
+        "label": "红利KDJ", "icon": "wave-square", "badge": "#b8860b", "kind": "dividend_kdj",
+        "budget_frac": 0.0, "max_pos": 1, "cash_reserve": 0.0,
+        "buy_bias": 0.0, "stop_ma": False, "tp_pct": 0.0,
+        "trail": None, "be_at": None, "min_score": 0,
+        "desc": "红利KDJ波段：600900 长江电力单标的，周线 KDJ J<20 完整周 → 次日开盘满仓买，J>80 完整周 → 次日开盘清仓；单笔满仓、不加仓不分批。",
+        "rules": ["J<20 完整周信号确认后次日开盘买", "J>80 完整周信号确认后次日开盘清仓",
+                  "持仓期间忽略新 J<20 信号（不加仓）", "单笔满仓 100%"],
+        "derived_from": "data/sim_dividend_kdj.json",
+    },
 }
 
 REAL_ACCOUNTS = ["aggressive", "balanced", "disciplined"]
@@ -240,6 +251,9 @@ def normalize_state(st):
         dv = dividend_account()
         if dv is not None:
             acc[DIVIDEND_KEY] = dv
+        dk = dividend_kdj_account()
+        if dk is not None:
+            acc[DIVIDEND_KDJ_KEY] = dk
         mx = b.setdefault("mix", {})
         # 旧版 mix = 被动加权指数（只有 equity_curve/daily_log/regime/meta，无现金）
         # → 归档为 meta.index_archive，本账户改为真实 2 万共识账户（与三子账户平行独立）
@@ -360,7 +374,10 @@ def equity_of(acct):
 DIVIDEND_KEY = "dividend"
 DIVIDEND_START = 20000.0
 DIVIDEND_FILE = os.path.join(DATA_DIR, "sim_dividend.json")
-EXTRA_DISPLAY = (DIVIDEND_KEY,)
+DIVIDEND_KDJ_KEY = "dividend_kdj"
+DIVIDEND_KDJ_START = 20000.0
+DIVIDEND_KDJ_FILE = os.path.join(DATA_DIR, "sim_dividend_kdj.json")
+EXTRA_DISPLAY = (DIVIDEND_KEY, DIVIDEND_KDJ_KEY)
 
 
 def dividend_account():
@@ -428,6 +445,81 @@ def dividend_account():
         "equity": round(eq, 2),
         "meta": {"derived": True, "source": "data/sim_dividend.json", "scale": sc,
                  "source_start": start, "note": "红利池账本按 2 万口径等比例派生，交易在 sim_dividend.py 执行"},
+    }
+
+
+def dividend_kdj_account():
+    """把 data/sim_dividend_kdj.json 派生成 sim_live 账户结构；读不到返回 None。"""
+    if not os.path.exists(DIVIDEND_KDJ_FILE):
+        return None
+    try:
+        with open(DIVIDEND_KDJ_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+    except Exception:
+        return None
+    meta = d.get("meta") or {}
+    start = float(meta.get("start_cash") or 20000.0)
+    sc = DIVIDEND_KDJ_START / start if start else 1.0
+
+    def _n(v, dflt=0.0):
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return dflt
+
+    pos = []
+    for p in d.get("positions") or []:
+        last = _n(p.get("last"), _n(p.get("avg")))
+        pos.append({
+            "code": p.get("code"), "name": p.get("name"),
+            "shares": int(round(_n(p.get("shares")) * sc)),
+            "cost": round(_n(p.get("avg")), 4),
+            "last": last, "last_close": last,
+            "last_chg": p.get("last_chg"),
+            "buy_date": p.get("buy_date") or p.get("open_date") or "",
+            "entry_j": p.get("entry_j"),
+            "kind": "dividend_kdj", "strategy": "红利KDJ",
+        })
+    rule = meta.get("rule") or {}
+    ej, xj = rule.get("entry_j", 20), rule.get("exit_j", 80)
+    plan = []
+    for r in d.get("plan") or []:
+        j = r.get("j")
+        status = r.get("status") or "wait"
+        plan.append({
+            "code": r.get("code"), "name": r.get("name"),
+            "status": status,
+            "signal": ("J<%s 可买" % ej) if j is not None and j < ej
+                      else (("J>%s 清仓" % xj) if j is not None and j > xj else "观望"),
+            "close": r.get("last"), "buy_below": r.get("last"),
+            "j": j, "entry_j": r.get("entry_j"), "exit_j": r.get("exit_j"),
+            "signal_date": r.get("signal_date"),
+            "dist_pct": r.get("dist_pct"),
+            "gate": "open", "kind": "dividend_kdj",
+        })
+    curve = []
+    for c in d.get("equity_curve") or []:
+        curve.append({"date": c.get("date"),
+                      "equity": round(_n(c.get("equity")) * sc, 2),
+                      "cash": round(_n(c.get("cash")) * sc, 2),
+                      "pos_count": c.get("pos_count")})
+    trades = []
+    for t in d.get("trades") or []:
+        row = dict(t)
+        for k in ("shares", "amount", "value"):
+            if row.get(k) is not None:
+                row[k] = round(_n(row.get(k)) * sc, 2)
+        row["kind"] = "dividend_kdj"
+        trades.append(row)
+    eq = _n(d.get("cash")) * sc + sum(p["shares"] * p["last"] for p in pos)
+    return {
+        "key": DIVIDEND_KDJ_KEY, "label": ACCOUNTS[DIVIDEND_KDJ_KEY]["label"],
+        "start_cash": DIVIDEND_KDJ_START, "cash": round(_n(d.get("cash")) * sc, 2),
+        "positions": pos, "plan": plan, "trades": trades, "equity_curve": curve,
+        "daily_log": d.get("daily_log") or [], "review_log": [], "miss_log": [], "llm_log": [],
+        "equity": round(eq, 2),
+        "meta": {"derived": True, "source": "data/sim_dividend_kdj.json", "scale": sc,
+                 "source_start": start, "note": "红利KDJ波段账本按 2 万口径等比例派生，交易在 sim_dividend_kdj.py 执行"},
     }
 
 

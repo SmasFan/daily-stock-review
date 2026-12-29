@@ -140,7 +140,7 @@ function render(){
     return `<span class="chip">${p.name}<b class="${Number.isFinite(d)?cls(d):''}">${Number.isFinite(d)?pct(d):'—'}</b><i style="font-style:normal;opacity:.62;margin-left:5px">浮盈 ${pct(gg)}</i></span>`
   }).join('');
   $('#content').innerHTML=`
-  <div class="ps"><span class="lbl">红利策略</span><a class="ps-btn" href="sim_dividend.html">红利回踩·长持</a><button class="ps-btn on">焚决</button><span class="upd">账本 ${S.meta.updated||''} · 每 60 秒刷新</span></div>
+  <div class="ps"><span class="lbl">红利策略</span><a class="ps-btn" href="sim_dividend.html">红利回踩·长持</a><button class="ps-btn on">焚决</button><a class="ps-btn" href="sim_dividend_kdj.html">红利KDJ波段</a><span class="upd">账本 ${S.meta.updated||''} · 每 60 秒刷新</span></div>
   <div class="hero">
     <div><div class="lab">账户总金额 · 初始本金 ${money(S.meta.start_cash)}</div><div class="big">${money(eq)}</div><div class="sub">累计 <b class="${cls(cum)}">${pct(cum)}</b> · ${S.cash<0?'融资 '+money(-S.cash):'现金 '+money(S.cash)} · 持仓市值 ${money(posVal())}</div></div>
     <div><div class="lab">今日收益</div><div class="big ${cls(tr)}">${pct(tr)}</div><div class="sub">上一净值点 ${curve().length>1?money(curve().at(-2).equity):'—'} · 净值点 ${curve().length}</div></div>

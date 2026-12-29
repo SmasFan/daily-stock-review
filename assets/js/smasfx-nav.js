@@ -26,6 +26,7 @@
     ['sim', '模拟盘', 'sim.html', 'gamepad'],
     ['simlive', '实时模拟', 'sim_live.html', 'chart-line'],
     ['divsim', '红利池', 'sim_dividend.html', 'chart-line'],
+    ['divsim-kdj', '红利KDJ', 'sim_dividend_kdj.html', 'wave-square'],
     ['binance', '币安 Bot', 'binance.html', 'chart-line'],
     ['watchlist', '自选股', 'watchlist.html', 'bars'],
     ['docs', '说明', 'docs.html', 'clipboard-list'],

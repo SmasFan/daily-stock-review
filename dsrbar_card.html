@@ -163,6 +163,19 @@
       <div id="dv-pos"><div class="empty">读取中…</div></div>
       <h4>回踩买点</h4>
       <div id="dv-plan"></div>
+      <h4 style="margin-top:12px">红利KDJ波段 <span style="font-weight:400;color:var(--fg3)">600900 长江电力 · J&lt;20 买 / J&gt;80 清仓</span></h4>
+      <div class="hero">
+        <div class="eq" id="dk-eq">—</div>
+        <div class="r">
+          <b id="dk-pnl">—</b>
+          <span id="dk-today">今日 —</span>
+        </div>
+      </div>
+      <div class="pools">
+        <div>持仓 · 周J<b id="dk-n">—</b><span id="dk-j">—</span></div>
+        <div>现金<b id="dk-cash">—</b></div>
+      </div>
+      <div id="dk-pos"><div class="empty">读取中…</div></div>
     </section>
 
     <!-- 实时模拟（全池；6 股精选池不再展示） -->
@@ -179,7 +192,7 @@
         <div>持仓<b id="sl-n">—</b></div>
         <div>待触发<b id="sl-wait">—</b></div>
       </div>
-      <h4>五个策略 <span style="font-weight:400;color:var(--fg3)">（点击查看该策略）</span></h4>
+      <h4>六个策略 <span style="font-weight:400;color:var(--fg3)">（点击查看该策略）</span></h4>
       <div id="sl-accts"></div>
       <h4 id="sl-plan-title">待触发买点</h4>
       <div id="sl-plan"></div>
@@ -345,7 +358,7 @@ document.addEventListener('keydown', e => {
   }
 });
 
-let BANK = null, DIV = null, SIM = null, LIVE = null, DLEV = null, DIVLV = {}, tab = 'bn', simKey = '', lastOk = 0;
+let BANK = null, DIV = null, SIM = null, LIVE = null, DLEV = null, DIVKDJ = null, DIVLV = {}, tab = 'bn', simKey = '', lastOk = 0;
 const qs = new URLSearchParams(location.search);
 if (qs.get('tab') === 'dv') tab = 'dv';
 if (qs.get('tab') === 'sl') tab = 'sl';
@@ -365,16 +378,18 @@ if (qs.get('autotest') === '1') setTimeout(() => send('ping'), 1500);
 
 async function load() {
   const bust = '?t=' + Date.now();
-  const [a, b, c, e, f] = await Promise.all([
+  const [a, b, c, e, f, g] = await Promise.all([
     fetch('data/binance_arena.json' + bust, {cache: 'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null),
     fetch('data/sim_dividend.json' + bust, {cache: 'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null),
     fetch('data/sim_live.json' + bust, {cache: 'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null),
     fetch('data/binance_perp_live.json' + bust, {cache: 'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null),
     fetch('data/sim_dividend_lev.json' + bust, {cache: 'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null),
+    fetch('data/sim_dividend_kdj.json' + bust, {cache: 'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null),
   ]);
   if (a) BANK = a;
   if (e) LIVE = e;
   if (f) DLEV = f;
+  if (g) DIVKDJ = g;
   if (b) { DIV = b; DIVLV = {}; [...(b.positions || []), ...(b.plan || [])].forEach(p => {
     if (p.code && p.levels?.exit_price) DIVLV[p.code] = p.levels.exit_price;
     else if (p.code && p.exit_price) DIVLV[p.code] = p.exit_price;
@@ -555,12 +570,49 @@ function renderDivLev() {
   }).join('') : '<div class="empty">尚未建仓</div>';
 }
 
+function renderDivKdj() {
+  if (!DIVKDJ) {
+    $('#dk-eq').textContent = '—'; $('#dk-n').textContent = '—';
+    $('#dk-pos').innerHTML = '<div class="empty">红利KDJ未启动</div>';
+    return;
+  }
+  const ps = DIVKDJ.positions || [];
+  const cash = Number(DIVKDJ.cash) || 0;
+  const eq = cash + ps.reduce((s, p) => s + (Number(p.shares) || 0) * (Number(p.last) || 0), 0);
+  const start = Number(DIVKDJ.meta?.start_cash) || 20000;
+  const c = DIVKDJ.equity_curve || [];
+  const prev = c.length >= 2 ? Number(c[c.length - 2].equity) : eq;
+  const today = prev ? (eq / prev - 1) * 100 : 0;
+  const cum = start ? (eq / start - 1) * 100 : 0;
+  const plan = (DIVKDJ.plan || [])[0] || {};
+  $('#dk-eq').innerHTML = fmt(eq, 0) + '<small>元</small>';
+  $('#dk-pnl').textContent = pct(cum);
+  $('#dk-pnl').className = cls(cum);
+  $('#dk-today').textContent = '今日 ' + pct(today);
+  $('#dk-n').textContent = ps.length + ' 只';
+  $('#dk-j').textContent = plan.j != null ? 'J=' + Number(plan.j).toFixed(1) : '—';
+  $('#dk-j').className = plan.j != null && plan.j < 20 ? 'up' : (plan.j != null && plan.j > 80 ? 'down' : '');
+  $('#dk-cash').textContent = fmt(cash, 0) + ' 元';
+  $('#dk-pos').innerHTML = ps.length ? ps.map(p => {
+    const avg = Number(p.avg) || 0, last = Number(p.last) || 0;
+    const g = avg ? (last / avg - 1) * 100 : 0;
+    const d = Number(p.last_chg ?? NaN);
+    const pd = {...p, pool: '红利KDJ', cost: avg, buy_price: avg, price: last, dayChange: p.last_chg};
+    const lvLine = '<div class="lv"><em>成本价</em><b class="b">' + fmtPx(avg) + '</b>'
+      + '<em style="margin-left:7px">现价</em><b>' + fmtPx(last) + '</b>'
+      + (p.buy_date ? '<em style="margin-left:7px">买入</em><b>' + p.buy_date + '</b>' : '') + '</div>';
+    return '<div class="pos-item" ' + pdAttr(pd) + '><div class="row"><span class="nm">' + (p.name || p.code) + '</span>'
+      + '<span class="q ' + cls(g) + '">' + pct(g) + '</span>'
+      + '<span class="v ' + (Number.isFinite(d) ? cls(d) : '') + '" style="width:46px">' + (Number.isFinite(d) ? pct(d) : '—') + '</span></div>' + lvLine + '</div>';
+  }).join('') : '<div class="empty">当前空仓，等 J&lt;20 信号</div>';
+}
+
 function renderSim() {
   if (!SIM) { $('#sl-eq').textContent = '—'; $('#sl-accts').innerHTML = '<div class="empty">模拟盘未启动</div>'; return; }
   // 只看全池（pools.all）；6 股精选池 (pools.six) 已于 2026-11-10 下线，后台不再记账
   const pool = SIM.pools?.all || {};
-  const keys = ['aggressive', 'balanced', 'disciplined', 'dividend'];
-  const LABEL = {aggressive:'激进', balanced:'稳健', disciplined:'严守纪律', dividend:'红利', mix:'合并·共识'};
+  const keys = ['aggressive', 'balanced', 'disciplined', 'dividend', 'dividend_kdj'];
+  const LABEL = {aggressive:'激进', balanced:'稳健', disciplined:'严守纪律', dividend:'红利', dividend_kdj:'红利KDJ', mix:'合并·共识'};
   const accts = keys.map(k => pool.accounts?.[k] ? {...pool.accounts[k], _k: k} : null).filter(Boolean);
   if (pool.mix) accts.push({...pool.mix, _k: 'mix'});
   const sel = simKey ? accts.find(a => a._k === simKey) : null;
@@ -620,12 +672,13 @@ function renderSim() {
     const last = Number(p.last ?? p.last_close ?? p.cost) || 0;
     const dayChg = Number(p.last_chg ?? NaN);
     const isDiv = p.kind === 'dividend' || p.strategy === 'dividend';
+    const isKdj = p.kind === 'dividend_kdj' || p.strategy === 'dividend_kdj';
     // 红利账户是派生账本，没有 stop_atr/tp：止盈按红利策略 cost×1.15，清仓价从完整红利账本取
-    const stop = isDiv ? (DIVLV[p.code] || null) : (p.stop_atr || p.stop_ma);
+    const stop = isDiv ? (DIVLV[p.code] || null) : (isKdj ? null : (p.stop_atr || p.stop_ma));
     const tp = isDiv ? (avg ? avg * 1.15 : null) : p.tp;
     return {name: p.name || p.code, code: p.code, sh, g: avg ? (last / avg - 1) * 100 : 0,
             d: Number.isFinite(dayChg) ? dayChg : null, n: g.length,
-            cost: avg, last, stop, tp, isDiv, raw: p,
+            cost: avg, last, stop, tp, isDiv, isKdj, raw: p,
             pool: LABEL[p._k] || p._k || ''};
   });
   // 全池持仓/买点比 6 股池多得多，列表限长，保证首屏能同时看到持仓和买点
@@ -638,29 +691,39 @@ function renderSim() {
     + '<span class="q ' + (p.d == null ? '' : cls(p.d)) + '">当日 ' + (p.d == null ? '—' : pct(p.d)) + '</span>'
     + '<span class="v ' + cls(p.g) + '">' + pct(p.g) + '</span></div>'
     + '<div class="lv"><em>成本价</em><b class="b">' + fmtPx(p.cost) + '</b>'
-    + '<em style="margin-left:7px">' + (p.isDiv ? '清仓' : '止损') + '</em><b class="s">' + fmtPx(p.stop) + '</b>'
-    + '<em style="margin-left:7px">止盈</em><b class="s">' + fmtPx(p.tp) + '</b></div></div>';
+    + (p.isKdj ? '<em style="margin-left:7px">规则</em><b class="s">J&gt;80 清仓</b>'
+      : '<em style="margin-left:7px">' + (p.isDiv ? '清仓' : '止损') + '</em><b class="s">' + fmtPx(p.stop) + '</b>'
+        + '<em style="margin-left:7px">止盈</em><b class="s">' + fmtPx(p.tp) + '</b>') + '</div></div>';
   }).join('')
     + (pos.length > shownPos.length ? '<div class="empty">另有 ' + (pos.length - shownPos.length) + ' 只 · 完整看板查看</div>' : '')
-    : '<div class="empty">' + (sel ? LABEL[simKey] + ' 当前空仓' : '全池均空仓') + ' · 等回踩触发</div>';
+    : '<div class="empty">' + (sel ? LABEL[simKey] + ' 当前空仓' : '全池均空仓') + (sel && simKey === 'dividend_kdj' ? ' · 等 J&lt;20 信号' : ' · 等回踩触发') + '</div>';
 
   const waitRaw = sel ? (sel.plan || []).filter(p => p.status === 'wait') : allWait;
   const waitSeen = {};
   const waits = waitRaw.filter(p => { const k = p.code || p.name; if (waitSeen[k]) return false; waitSeen[k] = 1; return true; });
-  $('#sl-plan').innerHTML = waits.length ? waits.slice(0, 2).map(p =>
-    '<div class="plan"><span class="nm">' + (p.name || p.code) + '</span>'
-    + '<span class="d">回踩 ≤ ' + fmt(p.buy_below, 2) + '</span></div>'
-    + '<div class="lv">'
-    + (p.buy_above ? '<em>突破买</em><b class="b">' + fmt(p.buy_above) + '</b>' : '<em>回踩买</em><b class="b">' + fmt(p.buy_below) + '</b>')
-    + '<em style="margin-left:7px">止损</em><b class="s">' + fmt(p.stop_atr || p.stop_ma) + '</b>'
-    + '<em style="margin-left:7px">止盈</em><b class="s">' + fmt(p.tp) + '</b></div>').join('')
+  $('#sl-plan').innerHTML = waits.length ? waits.slice(0, 2).map(p => {
+    if (p.kind === 'dividend_kdj') {
+      const jj = Number(p.j);
+      return '<div class="plan"><span class="nm">' + (p.name || p.code) + '</span>'
+        + '<span class="d">周J ' + (Number.isFinite(jj) ? jj.toFixed(1) : '—') + '</span></div>'
+        + '<div class="lv"><em>买</em><b class="b">J&lt;20</b>'
+        + '<em style="margin-left:7px">清仓</em><b class="s">J&gt;80</b>'
+        + (p.signal_date ? '<em style="margin-left:7px">信号周</em><b class="s">' + p.signal_date + '</b>' : '') + '</div>';
+    }
+    return '<div class="plan"><span class="nm">' + (p.name || p.code) + '</span>'
+      + '<span class="d">回踩 ≤ ' + fmt(p.buy_below, 2) + '</span></div>'
+      + '<div class="lv">'
+      + (p.buy_above ? '<em>突破买</em><b class="b">' + fmt(p.buy_above) + '</b>' : '<em>回踩买</em><b class="b">' + fmt(p.buy_below) + '</b>')
+      + '<em style="margin-left:7px">止损</em><b class="s">' + fmt(p.stop_atr || p.stop_ma) + '</b>'
+      + '<em style="margin-left:7px">止盈</em><b class="s">' + fmt(p.tp) + '</b></div>';
+  }).join('')
     : '<div class="empty">暂无待触发买点</div>';
   $('#sl-pos-title').textContent += '（' + pos.length + '）';
   $('#sl-plan-title').textContent += '（' + waits.length + '）';
 }
 
 function render() {
-  renderBank(); renderBankLive(); renderDiv(); renderDivLev(); renderSim();
+  renderBank(); renderBankLive(); renderDiv(); renderDivLev(); renderDivKdj(); renderSim();
   $('#bn').classList.toggle('hide', tab !== 'bn');
   $('#dv').classList.toggle('hide', tab !== 'dv');
   $('#sl').classList.toggle('hide', tab !== 'sl');
@@ -675,7 +738,7 @@ function render() {
 }
 
 cmdButtons();
-// 五个策略行：点谁看谁的持仓/买点/净值，再点一次或点「全部策略」回到合计
+// 六个策略行：点谁看谁的持仓/买点/净值，再点一次或点「全部策略」回到合计
 $('#sl-accts').addEventListener('click', e => {
   const row = e.target.closest('[data-acc]');
   if (!row) return;

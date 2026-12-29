@@ -277,6 +277,7 @@ def task_a_share_health():
         return
     for filename, minutes in (("recommend_data.json", 30), ("sim_live.json", 15),
                               ("sim_dividend.json", 15), ("sim_dividend_lev.json", 15),
+                              ("sim_dividend_kdj.json", 15),
                               ("sim_sprint.json", 15)):
         if not recently_written(filename, minutes):
             log(f"[A股告警] {filename} 缺失或超过 {minutes} 分钟未更新")
@@ -305,6 +306,7 @@ def task_simscan(local=False):
     run("模拟盘巡检", ["sim_live.py", "--intraday"], 240, optional=True)
     run("红利池巡检", ["sim_dividend.py", "--intraday"], 240, optional=True)
     run("焚决巡检", ["sim_dividend_lev.py", "--intraday"], 120, optional=True)
+    run("红利KDJ巡检", ["sim_dividend_kdj.py", "--intraday"], 120, optional=True)
     run("冲刺盘巡检", ["sim_sprint.py", "--scan"], 120, optional=True)
 
 
@@ -362,7 +364,7 @@ def task_status():
     print("\n数据新鲜度:")
     for f in ("review_data.json", "recommend_data.json", "tracking_data.json",
               "external_data.json", "sim_live.json", "sim_dividend.json",
-              "sim_dividend_lev.json", "sim_sprint.json", "binance_arena.json"):
+              "sim_dividend_lev.json", "sim_dividend_kdj.json", "sim_sprint.json", "binance_arena.json"):
         p = os.path.join(ROOT, "data", f)
         if os.path.exists(p):
             age = (time.time() - os.path.getmtime(p)) / 3600

@@ -126,7 +126,7 @@ function render(){
   }).join('');
   const R=S.meta.rule||{};
   $('#content').innerHTML=`
-  <div class="ps"><span class="lbl">红利策略</span><button class="ps-btn on">${S.meta.label||'红利回踩·长持'}</button><a class="ps-btn" href="sim_dividend_lev.html">焚决</a><span class="upd">账本 ${S.meta.updated||''} · 每 60 秒刷新</span></div>
+  <div class="ps"><span class="lbl">红利策略</span><button class="ps-btn on">${S.meta.label||'红利回踩·长持'}</button><a class="ps-btn" href="sim_dividend_lev.html">焚决</a><a class="ps-btn" href="sim_dividend_kdj.html">红利KDJ波段</a><span class="upd">账本 ${S.meta.updated||''} · 每 60 秒刷新</span></div>
   <div class="hero">
     <div><div class="lab">账户总金额 · 初始本金 ${money(S.meta.start_cash)}</div><div class="big">${money(eq)}</div><div class="sub">累计 <b class="${cls(cum)}">${pct(cum)}</b> · 现金 ${money(S.cash)} · 持仓市值 ${money(posVal())}</div></div>
     <div><div class="lab">今日收益</div><div class="big ${cls(tr)}">${pct(tr)}</div><div class="sub">持仓当日涨幅均值 <b class="${dayAvg===null?'':cls(dayAvg)}">${dayAvg===null?'—':pct(dayAvg)}</b> · 上一净值点 ${curve().length>1?money(curve().at(-2).equity):'—'}</div></div>
@@ -150,7 +150,7 @@ function render(){
   <details class="fold" data-nav="买法依据"><summary>买法依据 · 回测对比（同口径：整手 / 费用 / 已收盘 MA）</summary><div class="fold-body">${backtestBlock()}</div></details>
   <details class="fold" data-nav="策略规则"><summary>策略规则 · 运行说明</summary><div class="fold-body">
     <div class="rule">
-      <div><b>买</b>现价 ≤ MA20×(1-${nf(R.dip*100,0)}%)，且 &gt; MA60×(1-${nf(R.floor*100,0)}%)，核心 6 只每标 ${R.maxl} 档、每档 ${money(S.meta.start_cash/6/R.maxl)}，扩池 4 只各半份（每档 ${money(S.meta.start_cash*0.5/8/R.maxl)}）（不足一手但现金够则买一手）</div>
+      <div><b>买</b>现价 ≤ MA20×(1-${nf(R.dip*100,0)}%)，且 &gt; MA60×(1-${nf(R.floor*100,0)}%)，核心 6 只每标 ${R.maxl} 档、每档 ${money(S.meta.start_cash/((S.meta.pool||[]).reduce((t,p)=>t+(p.weight??1),0)||8.5)/R.maxl)}，扩池 5 只各半份（每档半份预算的 1/${R.maxl}）；整手 100 股，预算不足一手则跳过</div>
       <div><b>减档</b>浮盈 ≥ +${nf(R.tp*100,0)}% 且手上 &gt;1 档 → 卖 1 档，其余继续持有</div>
       <div><b>清仓</b>现价 &lt; MA60×(1-${nf(R.ex*100,0)}%) 或 浮亏 ≤ -${nf(R.sl*100,0)}% → 全清该标</div>
       <div><b>防未来函数</b>MA20/MA60 只用已收盘 K 线（盘中剔除当日未完成 K），实时价仅用于触发</div>

@@ -127,8 +127,13 @@
   cards.push(`
     <a class="entry-card" href="sim_live.html">
       <div class="e-icon">${RV.ui.icon('stopwatch')}</div><h3>实时模拟盘</h3>
-      <p>2万起点全池五策略：每日收盘决策/盘中触发、买卖原因与时间全记录、自学习复盘优化</p>
+      <p>2万起点全池六策略：每日收盘决策/盘中触发、买卖原因与时间全记录、自学习复盘优化</p>
       ${liveSim && liveSim.meta ? (() => { try { const pool = liveSim.pools?.all || {}; const accts = Object.values(pool.accounts || {}); if (pool.mix) accts.push(pool.mix); const pos = accts.reduce((n, a) => n + ((a.positions || []).length), 0); const ver = liveSim.meta.strategy_version || liveSim.meta.strategy?.version || '--'; return `<div class="e-stat">${RV.ui.icon('stopwatch', 'fa-xs')} ${accts.length ? accts.length + ' 个策略 · 持仓' + pos + ' · v' + ver : ''}</div>`; } catch (e) { return ''; } })() : ''}
+    </a>`);
+  cards.push(`
+    <a class="entry-card" href="sim_dividend_kdj.html">
+      <div class="e-icon">${RV.ui.icon('wave-square')}</div><h3>红利KDJ波段</h3>
+      <p>600900 长江电力 · 周线 KDJ J&lt;20 买 / J&gt;80 清仓，单笔满仓，2 年回测对照</p>
     </a>`);
   cards.push(`
     <a class="entry-card" href="binance.html">

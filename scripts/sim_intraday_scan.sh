@@ -34,3 +34,5 @@ timeout 90 python3 sim_dividend.py --intraday 9>&- >> "$LOG" 2>&1 \
   || echo "[$(date '+%Y-%m-%d %H:%M:%S')] [warn] 红利池巡检失败/超时" >> "$LOG"
 timeout 90 python3 sim_dividend_lev.py --intraday 9>&- >> "$LOG" 2>&1 \
   || echo "[$(date '+%Y-%m-%d %H:%M:%S')] [warn] 红利杠杆组合巡检失败/超时" >> "$LOG"
+timeout 90 python3 sim_dividend_kdj.py --intraday 9>&- >> "$LOG" 2>&1 \
+  || echo "[$(date '+%Y-%m-%d %H:%M:%S')] [warn] 红利KDJ波段巡检失败/超时" >> "$LOG"
