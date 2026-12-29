@@ -158,7 +158,11 @@ def replay(modules, bars, names, indices, days, reviews, session_before, fixed, 
     state = live.new_state()
     dividend_state, sprint_state = dividend.new_state(), sprint.new_state()
     etfs = {mode: etf.new_state() for mode in (REBALANCE_MODES if fixed else ("daily",))}
-    curves = {key: [(session_before[days[0]], starts)] for key in
+    def account_start(key):
+        # 红利池单独 10 万本金（2026-12-25），其余 A 股账户 2 万
+        return dividend.RULE["start_cash"] if key == "dividend" else starts
+
+    curves = {key: [(session_before[days[0]], account_start(key))] for key in
               (*live.REAL_ACCOUNTS, "mix", "dividend", "sprint", *(f"etf_{mode}" for mode in etfs))}
     latest_quotes = {}
     stamp = f"{days[0]} 09:30:00"
@@ -241,7 +245,7 @@ def replay(modules, bars, names, indices, days, reviews, session_before, fixed, 
         stats = etf.metrics(curve)
         stats["trades"] = len(trades[key])
         stats["buys"] = sum(t["action"] == "buy" for t in trades[key])
-        stats["turnover"] = sum(t["price"] * t["shares"] for t in trades[key]) / starts
+        stats["turnover"] = sum(t["price"] * t["shares"] for t in trades[key]) / account_start(key)
         results[key] = stats
     return results
 
@@ -279,15 +283,19 @@ def main():
     reviews = {day: review_at(bars, universe, day) for day in sessions}
     if not any(review["items"] for review in reviews.values()):
         parser.error("本地缓存缺少足够的选股历史")
+    baseline = baseline_modules(args.baseline)
+    # 同一本金口径：红利池基线也用当前 10 万，其余账户仍是 2 万
+    baseline[1].RULE["start_cash"] = sim_dividend.RULE["start_cash"]
     with open("/dev/null", "w") as sink, redirect_stdout(sink):
-        before = replay(baseline_modules(args.baseline), bars, names, indices, days,
+        before = replay(baseline, bars, names, indices, days,
                         reviews, session_before, False, args.deviation, 20000.0)
         after = replay(MODULES, bars, names, indices, days, reviews,
                        session_before, True, args.deviation, 20000.0)
     print(json.dumps({
         "start": days[0], "end": days[-1], "sessions": len(days),
         "universe": len(universe), "cached_universe": len(set(universe) & bars.keys()),
-        "start_cash": 20000, "deviation": args.deviation, "etf_slippage_per_side": SLIPPAGE,
+        "start_cash": 20000, "dividend_start_cash": sim_dividend.RULE["start_cash"],
+        "deviation": args.deviation, "etf_slippage_per_side": SLIPPAGE,
         "method": "当前复盘池和本地前复权日线；以开盘/收盘两次观测近似盘中成交；"
                   "无历史 LLM、资金流、外部因子与委托簿；旧冲刺保留当日收盘信号按当日收盘价成交；"
                   "周/月调仓在新周期首个有行情的交易日。",

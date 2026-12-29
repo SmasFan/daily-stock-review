@@ -11,7 +11,8 @@
 
 口径与实盘一致：12 小时动量、美股 8% / 其他 5%、美股优先、
 UTC 0/1 点禁开、12 仓、5x、risk 1.0、双边各 0.04% 手续费。
-未计资金费与滑点。
+可选 --funding-dir 计入币安永续历史资金费率（正费率多头付、空头收，按持仓名义
+在结算整点扣/收），默认不计。未计滑点。
 """
 import argparse
 import csv
@@ -79,14 +80,29 @@ def load_data(data_dir):
     return contracts, closes, mom, ma20, prev_close, ts
 
 
+def load_funding(funding_dir):
+    """读取 *_funding.csv，返回 {key: {结算整点 ms: fundingRate}}。"""
+    out = {}
+    for path in glob.glob(os.path.join(funding_dir, '*_funding.csv')):
+        key = os.path.basename(path)[:-12]
+        rates = {}
+        for r in csv.DictReader(open(path)):
+            hour = (int(r['fundingTime']) // 3600000) * 3600000
+            rates[hour] = float(r['fundingRate'])
+        out[key] = rates
+    return out
+
+
 def simulate(contracts, closes, mom, ma20, prev_close, ts,
              us_th=US_TH, other_th=OTHER_TH, exit_th=EXIT_TH,
              sl=SL_PCT, tp=TP_PCT, lev=LEV, risk=RISK, max_pos=MAX_POS,
              fee=FEE, block_hours=(0, 1), us_priority=True,
              pullback=0.0, confirm='baseline', min_mom_ratio=0.5,
-             max_wait=24, start_date=None, end_date=None):
+             max_wait=24, start_date=None, end_date=None, funding=None):
     keys = list(contracts)
     pos, realized, trades, curve = {}, 0.0, [], []
+    funding_paid = 0.0
+    funding_by_side = {'long': 0.0, 'short': 0.0}
     watch, was_above = {}, {}
     blocked = set(block_hours)
     start_i = MOM_N + 1
@@ -104,6 +120,18 @@ def simulate(contracts, closes, mom, ma20, prev_close, ts,
         cur_ts = ts[i]
         hour = dt.datetime.fromtimestamp(cur_ts / 1000, dt.timezone.utc).hour
         px = {k: closes[k][cur_ts] for k in keys if closes[k].get(cur_ts) is not None}
+
+        # 资金费在整点结算：本根 K 开始前已持有的仓位（上一根收盘开的）参与结算。
+        if funding:
+            for k, p in pos.items():
+                rate = funding.get(k, {}).get(cur_ts)
+                if not rate:
+                    continue
+                sign = 1 if p['side'] == 'long' else -1
+                cost = p['notional'] * rate * sign
+                realized -= cost
+                funding_paid += cost
+                funding_by_side[p['side']] += cost
 
         for k in list(pos):
             p, q = pos[k], px.get(k)
@@ -234,6 +262,8 @@ def simulate(contracts, closes, mom, ma20, prev_close, ts,
         'win_pct': len(wins) / len(trades) * 100 if trades else 0.0,
         'avg_pnl': sum(t['pnl'] for t in trades) / len(trades) if trades else 0.0,
         'us_trades_pct': len(us_trades) / len(trades) * 100 if trades else 0.0,
+        'funding_paid': funding_paid,
+        'funding_by_side': funding_by_side,
     }
 
 
@@ -256,6 +286,7 @@ def main():
     ap.add_argument('--max-pos', type=int, default=MAX_POS)
     ap.add_argument('--fee', type=float, default=FEE)
     ap.add_argument('--pullbacks', default='0.005,0.01,0.015,0.02,0.03')
+    ap.add_argument('--funding-dir', default=None)
     ap.add_argument('--max-wait', type=int, default=24)
     ap.add_argument('--start-date', default=None)
     ap.add_argument('--end-date', default=None)
@@ -268,10 +299,12 @@ def main():
         len(contracts),
         dt.datetime.fromtimestamp(ts[0] / 1000, dt.timezone.utc).date(),
         dt.datetime.fromtimestamp(ts[-1] / 1000, dt.timezone.utc).date()))
+    funding = load_funding(args.funding_dir) if args.funding_dir else None
     common = dict(us_th=args.us_th, other_th=args.other_th, exit_th=args.exit,
                   sl=args.sl, tp=args.tp, lev=args.lev, risk=args.risk,
                   max_pos=args.max_pos, fee=args.fee, max_wait=args.max_wait,
-                  start_date=args.start_date, end_date=args.end_date)
+                  start_date=args.start_date, end_date=args.end_date,
+                  funding=funding)
     rows = []
 
     base = simulate(contracts, closes, mom, ma20, prev_close, ts, **common)
@@ -310,7 +343,15 @@ def main():
         f.write('- 回踩：动量首次突破阈值后，从观察期极值回撤达到阈值，'
                 '且同向动量仍高于开仓阈值的 %.0f%%，最多等待 %d 小时\n' % (
                     0.5 * 100, args.max_wait))
-        f.write('- 未计资金费与滑点；数据样本较短（多个标的 2026 年中后上市）\n\n')
+        if funding:
+            f.write('- 已按 `backtest/%s` 计入币安永续历史资金费率（正费率多头付、空头收，%d 标的）\n' % (
+                os.path.basename(args.funding_dir.rstrip('/')), len(funding)))
+        else:
+            f.write('- 未计资金费\n')
+        f.write('- 未计滑点；数据样本较短（多个标的 2026 年中后上市）\n')
+        f.write('- 资金费合计（正=净支付）：%s\n\n' % ', '.join(
+            '%s %.2fU（多 %.2f / 空 %.2f）' % (label, r['funding_paid'],
+                r['funding_by_side']['long'], r['funding_by_side']['short']) for label, r in rows))
         f.write('| 变体 | 收益 | 最大回撤 | Sharpe | 交易 | 胜率 | 平均单笔 | 美股交易占比 |\n')
         f.write('|---|---:|---:|---:|---:|---:|---:|---:|\n')
         for label, r in rows:

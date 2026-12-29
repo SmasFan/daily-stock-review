@@ -224,12 +224,12 @@ plist_bnstatus() {  # 状态页：30s 写 data/binance_status.json，DSR Bar 顶
   <key>Label</key><string>$PREFIX.bnstatus</string>
   <key>ProgramArguments</key>
   <array>
-    <string>~/b/bin/python3</string><string>-u</string><string>$ROOT/binance-llm-bot/status_page.py</string>
+    <string>$HOME/b/bin/python3</string><string>-u</string><string>$ROOT/binance-llm-bot/status_page.py</string>
   </array>
   <key>WorkingDirectory</key><string>$ROOT/binance-llm-bot</string>
   <key>EnvironmentVariables</key>
   <dict>
-    <key>PATH</key><string>~/b/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>PATH</key><string>$HOME/b/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
     <key>PYTHONUNBUFFERED</key><string>1</string>
   </dict>
   <key>RunAtLoad</key><true/>
@@ -324,14 +324,14 @@ case "${1:-install}" in
     # 美股模拟盘已合并至币安统一页，清理旧任务（如曾安装）
     launchctl bootout "gui/$UID/$PREFIX.ussim" 2>/dev/null || true
     rm -f "$AGENT/$PREFIX.ussim.plist"
-    launchctl bootout "gui/$UID/com.dsr.bn-proxy-watch" 2>/dev/null
-    launchctl bootstrap "gui/$UID" "$HOME/Library/LaunchAgents/com.dsr.bn-proxy-watch.plist" 2>/dev/null && echo "  ✓ 已加载 bn-proxy-watch"
+    launchctl bootout "gui/$UID/$PREFIX.bn-proxy-watch" 2>/dev/null
+    launchctl bootstrap "gui/$UID" "$HOME/Library/LaunchAgents/$PREFIX.bn-proxy-watch.plist" 2>/dev/null && echo "  ✓ 已加载 bn-proxy-watch"
     echo
     echo "完成。日志: $LOGDIR/   统一任务日志: $ROOT/data/auto_run.log"
     echo "页面: http://127.0.0.1:8000/"
     ;;
   uninstall)
-    launchctl bootout "gui/$UID/com.dsr.bn-proxy-watch" 2>/dev/null; rm -f "$HOME/Library/LaunchAgents/com.dsr.bn-proxy-watch.plist"
+    launchctl bootout "gui/$UID/$PREFIX.bn-proxy-watch" 2>/dev/null; rm -f "$HOME/Library/LaunchAgents/$PREFIX.bn-proxy-watch.plist"
     for n in awake recommend review intraday simscan external usclose monitor monweekly serve a-share-health; do
       launchctl bootout "gui/$UID/$PREFIX.$n" 2>/dev/null || launchctl unload -w "$AGENT/$PREFIX.$n.plist" 2>/dev/null
       rm -f "$AGENT/$PREFIX.$n.plist"

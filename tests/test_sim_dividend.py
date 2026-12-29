@@ -257,8 +257,9 @@ class TestExpandWeights(unittest.TestCase):
 
     def test_buy_lot_ext_uses_half_budget(self):
         a, b = S.new_state(), S.new_state()
-        self.assertEqual(S.buy_lot(a, "600900", 25.0, "2026-11-12", "10:00"), 0)
-        self.assertEqual(S.buy_lot(b, "601988", 7.0, "2026-11-12", "10:00"), 0)
+        # 10 万本金下每档预算：核心 3,922 / 扩池 1,961；一手成本超预算才买不进
+        self.assertEqual(S.buy_lot(a, "600900", 40.0, "2026-11-12", "10:00"), 0)
+        self.assertEqual(S.buy_lot(b, "601988", 20.0, "2026-11-12", "10:00"), 0)
         for st, code in ((a, "600900"), (b, "601988")):
             shares = S.buy_lot(st, code, 2.0, "2026-11-12", "10:00")
             self.assertGreater(shares, 0)

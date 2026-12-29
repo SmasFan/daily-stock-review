@@ -13,4 +13,5 @@ require (
 )
 
 // 本地补丁：popover 打开后 hold（applicationDefined）+ 外部点击 hide 而非销毁
-replace github.com/egoist/mygo => ~/code/dsrbar-mygo
+// 本机用户可按需取消注释并改为自己的本地补丁路径：
+// replace github.com/egoist/mygo => ../dsrbar-mygo

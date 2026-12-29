@@ -34,10 +34,10 @@ func dbg(format string, a ...any) {
 }
 
 const (
-	baseURL    = "http://127.0.0.1:8000"
-	cmdAddr    = "127.0.0.1:8765"
-	statusPath = "/path/to/daily-stock-review/data/binance_status.json"
-	refreshSec = 15
+	baseURL           = "http://127.0.0.1:8000"
+	cmdAddr           = "127.0.0.1:8765"
+	defaultStatusPath = "data/binance_status.json"
+	refreshSec        = 15
 )
 
 type Position struct {
@@ -90,23 +90,27 @@ type Status struct {
 }
 
 var (
-	mu       sync.Mutex // 保护 current
-	flyMu    sync.Mutex // 保护 flyout 指针（AppKit 回调可能不在主线程）
+	mu    sync.Mutex // 保护 current
+	flyMu sync.Mutex // 保护 flyout 指针（AppKit 回调可能不在主线程）
 	// flyOpenAt 是卡片最近一次 Show 的时刻（unix nano）。AppKit 在弹出
 	// 动画刚开始时会拿「打开它的那次按压」当成点击外部来问
 	// popoverShouldClose:，直接 Hide 就会闪一下即关；这个时间戳让紧跟着
 	// 的那次询问只被否决、不触发隐藏。
 	flyOpenAt atomic.Int64
-	current  = &Status{}
-	tray     *mygo.Tray
-	win      *mygo.Window
-	flyout   *mygo.Window
-	quitting bool
+	current   = &Status{}
+	tray      *mygo.Tray
+	win       *mygo.Window
+	flyout    *mygo.Window
+	quitting  bool
 )
 
 func loadStatus() *Status {
 	s := &Status{}
-	b, err := os.ReadFile(statusPath)
+	path := os.Getenv("DSR_STATUS_PATH")
+	if path == "" {
+		path = defaultStatusPath
+	}
+	b, err := os.ReadFile(path)
 	if err != nil {
 		s.loadErr = err.Error()
 		return s

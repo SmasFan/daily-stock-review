@@ -53,6 +53,20 @@ binance-llm-bot/*.out
 binance-llm-bot/backtest/data_binance/
 binance-llm-bot/backtest/bn15m/
 binance-llm-bot/backtest/data_perp30/
+binance-llm-bot/backtest/data_perp30_funding/
 binance-llm-bot/backtest/data_us_yahoo_2y/
 binance-llm-bot/backtest/data_us_yahoo_prepost_2y/
 binance-llm-bot/backup_state/
+
+# ---- 私人运行状态与个人复盘页（不入库） ----
+binance-llm-bot/.perp_live_watch_state.json
+binance-llm-bot/*.bak-*
+fii-*-review-*.html
+intraday-review-*.html
+nextday-buylist-*.html
+nextday-plan-*.html
+*.perp_live_watch_state.json
+
+# 编译产物（本地 go build 生成）
+dsrbar/dsrbar
+dsrbar/build/

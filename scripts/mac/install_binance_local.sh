@@ -8,8 +8,8 @@ AGENT="$HOME/Library/LaunchAgents"
 VPS_HOST="${BN_VPS_HOST:-root@YOUR_VPS_IP}"
 TUNNEL_PORT="${BN_TUNNEL_PORT:-7899}"
 REMOTE_PROXY_PORT="${BN_REMOTE_PROXY_PORT:-8888}"
-PY="${BN_PY:-~/b/bin/python3}"
-NODE="${BN_NODE:-~/.local/share/pi-node/current/bin/node}"
+PY="${BN_PY:-$HOME/b/bin/python3}"
+NODE="${BN_NODE:-$HOME/.local/share/pi-node/current/bin/node}"
 mkdir -p "$AGENT"
 
 write_plist() {
@@ -58,7 +58,7 @@ bot_plist() {
 $(printf '%b' "$args")  </array>
   <key>WorkingDirectory</key><string>$BT</string>
   <key>EnvironmentVariables</key><dict>
-    <key>PATH</key><string>~/b/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>PATH</key><string>$HOME/b/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
     <key>PYTHONUNBUFFERED</key><string>1</string>
   </dict>
   <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
@@ -88,7 +88,7 @@ write_plist com.dsr.bn-perp-live "$AGENT/com.dsr.bn-perp-live.plist" <<EOF
   </array>
   <key>WorkingDirectory</key><string>$BT</string>
   <key>EnvironmentVariables</key><dict>
-    <key>PATH</key><string>~/b/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>PATH</key><string>$HOME/b/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
     <key>PYTHONUNBUFFERED</key><string>1</string>
     <key>FAPI_URL</key><string>https://fapi.binance.com</string>
   </dict>
@@ -127,7 +127,7 @@ write_plist com.dsr.serve7584 "$AGENT/com.dsr.serve7584.plist" <<EOF
   </array>
   <key>WorkingDirectory</key><string>$ROOT</string>
   <key>EnvironmentVariables</key><dict>
-    <key>PATH</key><string>~/.local/share/pi-node/current/bin:~/b/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>PATH</key><string>$HOME/.local/share/pi-node/current/bin:$HOME/b/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
   </dict>
   <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>10</integer>
